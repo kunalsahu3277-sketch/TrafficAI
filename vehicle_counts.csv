@@ -1,0 +1,6 @@
+Category,Detected_Count,Percentage,Inbound_Count,Outbound_Count,Unique_Tracking_IDs
+Heavy Trucks / Commercial,9,50.0,9,0,"T-1, T-3, T-5, T-6, T-8, T-10, T-12, T-14, T-16"
+Motorcycles / Two-Wheelers,4,22.2,4,0,"B-2, B-7, B-9, B-13"
+Passenger Cars / Sedans,3,16.7,3,0,"C-4, C-11, C-15"
+Pedestrians (VRU),2,11.1,0,2,"P-1, P-2"
+TOTAL ROAD USERS,18,100.0,16,2,18 Unique IDs

@@ -1,5 +1,5 @@
 {
-  "job_id": "test_local4",
+  "job_id": "test_custom_calib",
   "status": "completed",
   "filename": "test_traffic.mp4",
   "video_metadata": {
@@ -29,7 +29,7 @@
     }
   ],
   "speed_analytics": {
-    "avg_speed_kmh": 43.9,
+    "avg_speed_kmh": 45.0,
     "max_speed_kmh": 70.2,
     "speed_limit_kmh": 30.0,
     "speed_compliance_rate": 50.0,
@@ -59,9 +59,15 @@
     "peak_vehicles_per_frame": 3,
     "density_level": "Low"
   },
+  "calibration": {
+    "line_ratio": 0.45,
+    "line_y": 216,
+    "ttc_threshold": 1.8
+  },
   "conflict_analytics": {
     "total_conflicts": 0,
     "min_ttc_seconds": 0.56,
+    "ttc_threshold_used": 1.8,
     "vehicle_pedestrian_conflicts": 0,
     "vehicle_vehicle_conflicts": 0,
     "pedestrian_pedestrian_conflicts": 0,
@@ -95,9 +101,9 @@
     "conflict_points_count": 0
   },
   "safety_indices": {
-    "PSI": 82.6,
-    "SRI": 1.46,
-    "CRI": 94071.4,
+    "PSI": 81.6,
+    "SRI": 1.5,
+    "CRI": 96428.6,
     "PRI": 985.7,
     "PEI": 36000.0,
     "psi_band": "Critical concern",
@@ -112,7 +118,7 @@
     "pei_concern": "Lower / moderate concern",
     "pei_recommendation": "Maintain pedestrian routes; review crossing placement and demand.",
     "parameters": {
-      "spd_avg": 43.9,
+      "spd_avg": 45.0,
       "spd_max": 70.2,
       "tv_avg": 1200,
       "pv_avg": 30,
@@ -121,6 +127,6 @@
       "speed_limit": 30.0
     }
   },
-  "annotated_video_url": "/api/jobs/test_local4/video",
-  "processing_time_sec": 9.05
+  "annotated_video_url": "/api/jobs/test_custom_calib/video",
+  "processing_time_sec": 29.75
 }

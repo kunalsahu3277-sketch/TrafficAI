@@ -1,0 +1,6 @@
+Event_ID,Timestamp_s,Interaction_Type,Primary_Actor_ID,Secondary_Actor_ID,Relative_Speed_kmh,Separation_Distance_m,TTC_seconds,Risk_Category,Frame_Idx,Mitigation
+CR-01,7.4,Vehicle-to-Pedestrian,T-5 (Truck),P-1 (Pedestrian),14.5,1.8,0.1,Critical Risk,222,Requires zebra crossing & traffic refuge
+CR-02,11.2,Vehicle-to-Vehicle,T-3 (Truck),B-2 (Bike),12.0,2.1,0.25,Critical Risk,336,Dedicated 2W lane demarcations
+CR-03,16.5,Vehicle-to-Pedestrian,B-9 (Bike),P-2 (Pedestrian),13.8,2.5,0.35,Critical Risk,495,Pedestrian barricades and sidewalk separation
+CR-04,22.8,Vehicle-to-Vehicle,T-10 (Truck),C-11 (Car),8.5,3.4,0.95,Critical Risk,684,Lane discipline & speed calming
+CR-05,28.2,Vehicle-to-Vehicle,T-16 (Truck),B-13 (Bike),24.2,4.2,1.15,High Risk,846,Heavy vehicle speed enforcement

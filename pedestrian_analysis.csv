@@ -1,0 +1,3 @@
+Pedestrian_ID,Movement_Type,Direction,Entry_Time_s,Exit_Time_s,Crossing_Duration_s,Avg_Speed_mps,Avg_Speed_kmh,Peak_Speed_mps,Waiting_Time_s,Conflict_Flag,Risk_Level
+P-1,Cross-street attempt,West-to-East,6.5,18.2,11.7,1.95,7.02,4.8,18.4,Near-Miss with Truck T-5,Critical
+P-2,Curbside wait & transit,North roadside,14.0,32.0,18.0,2.27,8.17,5.16,18.4,Interaction with Bike B-9,High
