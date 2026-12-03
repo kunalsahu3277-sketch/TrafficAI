@@ -5,28 +5,44 @@ import { classifyIndices } from '../utils/calculations';
 export default function Reports() {
   const { state } = useAppState();
   const res = classifyIndices(state.params);
+  // Report values: never substitute numbers — missing inputs print as 'n/a'
+  const v = (x, d = 1) => (x == null || !Number.isFinite(Number(x)) ? 'n/a' : String(Math.round(Number(x) * 10 ** d) / 10 ** d));
+  const srcResults = state.analysis.results;
+  const ttcThr = srcResults?.conflict_analytics?.ttc_threshold_used;
+  const dataSource = state.analysis.source === 'video'
+    ? `Measured from video "${state.analysis.label}" (YOLOv8 best.pt + IoU tracker)`
+    : state.analysis.source === 'manual' ? `Manually entered values${state.analysis.label ? ` (${state.analysis.label})` : ''}`
+    : state.analysis.source === 'image' ? 'Vehicle composition from still images only; no motion data'
+    : 'No analysis loaded';
+  const volBasis = srcResults?.volume_analytics?.vehicles?.basis === 'normalized_hourly_rate'
+    ? ` (hourly rate normalised from ${v(srcResults.volume_analytics.vehicles.observed_duration_sec, 0)} s of video)` : '';
+  const ttcText = state.params.ttc != null ? `${v(state.params.ttc, 2)} s` : (state.params.conflicts === 0 ? 'none (no conflict observed)' : 'n/a');
+  const compText = c => (c.supported === false ? 'not detectable by model' : `${c.percent}%${c.count != null ? ` (${c.count})` : ''}`);
 
   // Editable report metadata
   const [reportMeta, setReportMeta] = useState({
     locationName: 'Intersection Corridor A-4 (Main St & 5th Ave)',
     auditorName: 'Senior Traffic Safety Engineer',
     agency: 'Department of Transportation & Municipal Road Authority',
-    reportId: `TRF-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+    reportId: `TRF-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`,
     date: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
   });
 
   const [activeTab, setActiveTab] = useState('full'); // 'full' | 'summary' | 'engineering'
 
-  const currentPsi = res ? Math.round(res.indices.PSI) : 0;
-  const currentSri = res ? res.indices.SRI.toFixed(2) : '0.00';
-  const currentCri = res ? Math.round(res.indices.CRI).toLocaleString() : '0';
-  const currentPri = res ? Math.round(res.indices.PRI).toLocaleString() : '0';
-  const currentPei = res ? Math.round(res.indices.PEI).toLocaleString() : '0';
+  const currentPsi = res ? Math.round(res.indices.PSI) : null;
+  const currentSri = res ? res.indices.SRI.toFixed(2) : 'n/a';
+  const currentCri = res ? Math.round(res.indices.CRI).toLocaleString() : 'n/a';
+  const currentPri = res ? Math.round(res.indices.PRI).toLocaleString() : 'n/a';
+  const currentPei = res ? Math.round(res.indices.PEI).toLocaleString() : 'n/a';
 
   // Determine PSI Band
   let psiBand = 'Low Concern';
   let psiRec = 'Routine monitoring; maintain pedestrian facilities, signs, markings and unobstructed routes.';
-  if (currentPsi > 80) {
+  if (currentPsi == null) {
+    psiBand = 'Not computed';
+    psiRec = 'No measured inputs — analyse a video or enter survey values first.';
+  } else if (currentPsi > 80) {
     psiBand = 'Critical Concern';
     psiRec = 'Detailed site assessment and applicable IRC warrant checks; stronger measures only where justified.';
   } else if (currentPsi > 60) {
@@ -82,9 +98,9 @@ export default function Reports() {
       doc.text(`Location: ${reportMeta.locationName}`, margin + 4, y + 6);
       doc.setFont('helvetica', 'normal');
       doc.text(`Auditor: ${reportMeta.auditorName}`, margin + 4, y + 12);
-      doc.text(`Vision AI Engine: YOLOv8 Traffic Detector (best.pt) | Device: ${state.params.basis || 'CPU'}`, margin + 4, y + 18);
+      doc.text(`Data source: ${dataSource}`.slice(0, 110), margin + 4, y + 18);
       doc.setFont('helvetica', 'bold');
-      doc.text(`Computed PSI Score: ${currentPsi} / 100 (${psiBand.toUpperCase()})`, margin + 4, y + 23);
+      doc.text(`Computed PSI Score: ${currentPsi ?? 'n/a'} / 100 (${psiBand.toUpperCase()})`, margin + 4, y + 23);
 
       y += 33;
 
@@ -96,7 +112,7 @@ export default function Reports() {
 
       const indicesTable = [
         ['Index', 'Value', 'Condition', 'Project Recommendation'],
-        ['PSI', `${currentPsi}/100`, psiBand, psiRec],
+        ['PSI', `${currentPsi ?? 'n/a'}/100`, psiBand, psiRec],
         ['SRI', currentSri, parseFloat(currentSri) > 1.0 ? 'Exceeds Limit' : 'Within Limit', sriRec],
         ['CRI', currentCri, res && res.indices.CRI >= state.params.thresholds.cri ? 'High Concern' : 'Normal', 'Maintain traffic controls; review conflict points and TTC observations.'],
         ['PRI', currentPri, res && res.indices.PRI >= state.params.thresholds.pri ? 'High Ped Risk' : 'Normal', 'Monitor waiting time, crossing opportunities and pedestrian waiting areas.'],
@@ -136,16 +152,16 @@ export default function Reports() {
       y += 6;
 
       const telemetryItems = [
-        `• Speed Limit: ${state.params.limit} km/h`,
-        `• Average Vehicle Speed: ${state.params.spdAvg} km/h`,
-        `• Maximum Vehicle Speed: ${state.params.spdMax} km/h`,
-        `• Average Traffic Volume: ${state.params.tvAvg} veh/hr`,
-        `• Average Pedestrian Volume: ${state.params.pvAvg} ped/hr`,
-        `• Minimum Time-To-Collision (TTC): ${state.params.ttc} s`,
-        `• Pedestrian Wait Time: ${state.params.wtPed} s`,
-        `• Total Tracked Vehicles: ${state.params.vehCount}`,
-        `• Total Tracked Pedestrians: ${state.params.pedCount}`,
-        `• Observed Conflicts: ${state.params.conflicts}`
+        `• Speed Limit: ${v(state.params.limit, 0)} km/h`,
+        `• Average Vehicle Speed: ${v(state.params.spdAvg)} km/h`,
+        `• 85th Percentile Speed: ${v(state.params.spdMax)} km/h`,
+        `• Avg / Peak Traffic Volume: ${v(state.params.tvAvg, 0)} / ${v(state.params.tvMax, 0)} veh/h`,
+        `• Avg / Peak Pedestrian Volume: ${v(state.params.pvAvg, 0)} / ${v(state.params.pvMax, 0)} ped/h`,
+        `• Minimum Time-To-Collision (TTC): ${ttcText}`,
+        `• Pedestrian Wait Time (proxy): ${v(state.params.wtPed)} s`,
+        `• Vehicles Crossing Count Line: ${v(state.params.vehCount, 0)}`,
+        `• Unique Pedestrians Tracked: ${v(state.params.pedCount, 0)}`,
+        `• Conflict Events: ${v(state.params.conflicts, 0)}`
       ];
 
       doc.setFontSize(9);
@@ -199,7 +215,7 @@ export default function Reports() {
       // Footer
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
-      doc.text(`TrafficCalc / NeuralTraffic AI System  •  Page 1 of 1  •  Official Engineering Record`, margin, 290);
+      doc.text(`TrafficCalc / NeuralTraffic AI System  •  Page 1 of 1  •  Draft: requires engineer review`, margin, 290);
 
       doc.save(`Traffic_AI_Audit_Report_${reportMeta.reportId}.pdf`);
     }).catch(err => {
@@ -243,14 +259,15 @@ export default function Reports() {
           <p><strong>Auditing Authority:</strong> ${reportMeta.agency}</p>
           <p><strong>Lead Engineer / Auditor:</strong> ${reportMeta.auditorName}</p>
           <p><strong>Audit Date:</strong> ${reportMeta.date}</p>
-          <p><strong>Computer Vision Model:</strong> YOLOv8 (best.pt) Custom Fine-Tuned Highway Detector</p>
+          <p><strong>Computer Vision Model:</strong> YOLOv8n (best.pt) — classes Bike, Car, Person (Pedestrian), Truck</p>
+          <p><strong>Data Source:</strong> ${dataSource}</p>
         </div>
 
         <h2>1. Executive Summary & Provisional Classification</h2>
         <p>This document presents the full mathematical and vision analysis of the surveyed traffic environment. Safety Indices were dynamically evaluated using real-time trajectories, speed distributions, and vehicle-pedestrian conflict observations.</p>
         
         <div class="callout">
-          <p><strong>Primary Pedestrian Safety Index (PSI):</strong> ${currentPsi} / 100 — <strong>${psiBand.toUpperCase()}</strong></p>
+          <p><strong>Primary Pedestrian Safety Index (PSI):</strong> ${currentPsi ?? 'n/a'} / 100 — <strong>${psiBand.toUpperCase()}</strong></p>
           <p><strong>Project Action Recommendation:</strong> ${psiRec}</p>
         </div>
 
@@ -267,7 +284,7 @@ export default function Reports() {
           <tbody>
             <tr>
               <td><strong>PSI</strong></td>
-              <td>${currentPsi} / 100</td>
+              <td>${currentPsi ?? 'n/a'} / 100</td>
               <td>${psiBand}</td>
               <td>${psiRec}</td>
             </tr>
@@ -309,16 +326,16 @@ export default function Reports() {
             </tr>
           </thead>
           <tbody>
-            <tr><td>Posted Speed Limit</td><td>${state.params.limit}</td><td>km/h</td></tr>
-            <tr><td>Average Vehicular Speed</td><td>${state.params.spdAvg}</td><td>km/h</td></tr>
-            <tr><td>85th Percentile / Max Speed</td><td>${state.params.spdMax}</td><td>km/h</td></tr>
-            <tr><td>Average Traffic Volume</td><td>${state.params.tvAvg}</td><td>vehicles per hour</td></tr>
-            <tr><td>Average Pedestrian Volume</td><td>${state.params.pvAvg}</td><td>pedestrians per hour</td></tr>
-            <tr><td>Minimum Time-to-Collision (TTC)</td><td>${state.params.ttc}</td><td>seconds (critical proximity)</td></tr>
-            <tr><td>Pedestrian Wait Time</td><td>${state.params.wtPed}</td><td>seconds before crossing</td></tr>
-            <tr><td>Cumulative Vehicles Detected</td><td>${state.params.vehCount}</td><td>tracked objects</td></tr>
-            <tr><td>Cumulative Pedestrians Detected</td><td>${state.params.pedCount}</td><td>tracked objects</td></tr>
-            <tr><td>Post-Inference Conflict Events</td><td>${state.params.conflicts}</td><td>TTC &lt; 2.5s spatial conflicts</td></tr>
+            <tr><td>Posted Speed Limit</td><td>${v(state.params.limit, 0)}</td><td>km/h</td></tr>
+            <tr><td>Average Vehicular Speed</td><td>${v(state.params.spdAvg)}</td><td>km/h (mean of moving vehicles)</td></tr>
+            <tr><td>85th Percentile Speed</td><td>${v(state.params.spdMax)}</td><td>km/h</td></tr>
+            <tr><td>Average / Peak Traffic Volume</td><td>${v(state.params.tvAvg, 0)} / ${v(state.params.tvMax, 0)}</td><td>vehicles per hour${volBasis}</td></tr>
+            <tr><td>Average / Peak Pedestrian Volume</td><td>${v(state.params.pvAvg, 0)} / ${v(state.params.pvMax, 0)}</td><td>pedestrians per hour</td></tr>
+            <tr><td>Minimum Time-to-Collision (TTC)</td><td>${ttcText}</td><td>seconds (robust minimum)</td></tr>
+            <tr><td>Pedestrian Wait Time</td><td>${v(state.params.wtPed)}</td><td>seconds (stationary-time proxy)</td></tr>
+            <tr><td>Vehicles Crossing Counting Line</td><td>${v(state.params.vehCount, 0)}</td><td>unique vehicles (once per track)</td></tr>
+            <tr><td>Unique Pedestrians</td><td>${v(state.params.pedCount, 0)}</td><td>unique confirmed tracks</td></tr>
+            <tr><td>Conflict Events</td><td>${v(state.params.conflicts, 0)}</td><td>${ttcThr != null ? `pairs with TTC &lt; ${ttcThr} s` : 'road-user pairs below TTC threshold'}</td></tr>
           </tbody>
         </table>
 
@@ -331,7 +348,7 @@ export default function Reports() {
             </tr>
           </thead>
           <tbody>
-            ${state.composition.map(c => `<tr><td>${c.name}</td><td>${c.percent}%</td></tr>`).join('')}
+            ${state.composition.length ? state.composition.map(c => `<tr><td>${c.name}</td><td>${compText(c)}</td></tr>`).join('') : '<tr><td colspan="2">No classification data</td></tr>'}
           </tbody>
         </table>
 
@@ -365,7 +382,7 @@ export default function Reports() {
 
         <div class="footer">
           <p><strong>NeuralTraffic AI System & Engineering Analyzer</strong></p>
-          <p>Official Verification Hash: SHA256-${Math.random().toString(36).substring(2, 10).toUpperCase()}</p>
+          <p>Data source: ${dataSource}. ${(srcResults?.data_quality || []).join(' ')}</p>
         </div>
       </body>
       </html>
@@ -410,18 +427,22 @@ export default function Reports() {
       // Sheet 2: Telemetry Parameters
       const paramsData = [
         ['PARAMETER', 'VALUE', 'UNIT'],
+        ['Data Source', dataSource, ''],
         ['Speed Limit', state.params.limit, 'km/h'],
         ['Average Speed', state.params.spdAvg, 'km/h'],
-        ['Max / 85th Percentile Speed', state.params.spdMax, 'km/h'],
-        ['Average Traffic Volume', state.params.tvAvg, 'veh/hr'],
-        ['Peak Traffic Volume', state.params.tvMax, 'veh/hr'],
-        ['Average Pedestrian Volume', state.params.pvAvg, 'ped/hr'],
-        ['Peak Pedestrian Volume', state.params.pvMax, 'ped/hr'],
-        ['Minimum Time to Collision (TTC)', state.params.ttc, 'seconds'],
-        ['Pedestrian Waiting Delay', state.params.wtPed, 'seconds'],
-        ['Total Cumulative Vehicles', state.params.vehCount, 'objects'],
-        ['Total Cumulative Pedestrians', state.params.pedCount, 'objects'],
-        ['Detected Conflict Incidents', state.params.conflicts, 'events']
+        ['85th Percentile Speed', state.params.spdMax, 'km/h'],
+        ['Average Traffic Volume', state.params.tvAvg, `veh/h${volBasis}`],
+        ['Peak Traffic Volume', state.params.tvMax, 'veh/h'],
+        ['Average Pedestrian Volume', state.params.pvAvg, 'ped/h'],
+        ['Peak Pedestrian Volume', state.params.pvMax, 'ped/h'],
+        ['Minimum Time to Collision (TTC)', state.params.ttc ?? 'none', 'seconds'],
+        ['Pedestrian Waiting Delay (proxy)', state.params.wtPed, 'seconds'],
+        ['Vehicles Crossing Counting Line', state.params.vehCount, 'vehicles'],
+        ['Unique Pedestrians', state.params.pedCount, 'pedestrians'],
+        ['Conflict Events', state.params.conflicts, 'events'],
+        [],
+        ['VEHICLE CLASS', 'SHARE', ''],
+        ...state.composition.map(c => [c.name, compText(c), ''])
       ];
       const ws2 = XLSX.utils.aoa_to_sheet(paramsData);
       XLSX.utils.book_append_sheet(wb, ws2, 'Telemetry & Flow');
@@ -638,7 +659,7 @@ export default function Reports() {
                 Overall Intersection Safety Assessment
               </div>
               <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>
-                PSI: {currentPsi} / 100 — <span style={{
+                PSI: {currentPsi ?? 'n/a'} / 100 — <span style={{
                   color: currentPsi > 80 ? '#e11d48' : currentPsi > 60 ? '#d97706' : currentPsi > 30 ? '#0284c7' : '#059669'
                 }}>{psiBand}</span>
               </div>
@@ -672,7 +693,7 @@ export default function Reports() {
               <tbody>
                 <tr style={{ borderBottom: '1px solid #e2e8f0', background: '#ffffff' }}>
                   <td style={{ padding: '10px 14px', fontWeight: 700, color: '#0f172a' }}>PSI</td>
-                  <td style={{ padding: '10px 14px', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{currentPsi} / 100</td>
+                  <td style={{ padding: '10px 14px', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{currentPsi ?? 'n/a'} / 100</td>
                   <td style={{ padding: '10px 14px' }}><span className="badge badge-blue">{psiBand}</span></td>
                   <td style={{ padding: '10px 14px', color: '#334155' }}>{psiRec}</td>
                 </tr>
@@ -735,20 +756,20 @@ export default function Reports() {
           <div className="grid g3" style={{ gap: 12 }}>
             <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Average Vehicle Speed</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>{state.params.spdAvg} km/h</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>Posted Limit: {state.params.limit} km/h (Max: {state.params.spdMax} km/h)</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>{v(state.params.spdAvg)} km/h</div>
+              <div style={{ fontSize: 11, color: '#64748b' }}>Posted Limit: {v(state.params.limit, 0)} km/h (85th pct: {v(state.params.spdMax)} km/h)</div>
             </div>
 
             <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Traffic & Pedestrian Flow</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>{state.params.tvAvg} veh / {state.params.pvAvg} ped</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>{v(state.params.tvAvg, 0)} veh/h / {v(state.params.pvAvg, 0)} ped/h</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>Hourly volume rate</div>
             </div>
 
             <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Time-To-Collision (TTC)</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>{state.params.ttc} s</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>Ped Delay: {state.params.wtPed}s | Conflicts: {state.params.conflicts}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>{ttcText}</div>
+              <div style={{ fontSize: 11, color: '#64748b' }}>Ped Delay: {v(state.params.wtPed)}s | Conflicts: {v(state.params.conflicts, 0)}</div>
             </div>
           </div>
         </div>
@@ -824,7 +845,7 @@ export default function Reports() {
           </div>
           <div style={{ textAlign: 'right' }}>
             <div><strong>Approved By:</strong> Chief Highway & Safety Commissioner</div>
-            <div><strong>Verification:</strong> Certified Digital Audit Signature</div>
+            <div><strong>Data source:</strong> {dataSource}</div>
           </div>
         </div>
       </div>

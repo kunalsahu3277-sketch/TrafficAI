@@ -1,4 +1,5 @@
 import logging
+import threading
 import torch
 from pathlib import Path
 from typing import Dict, Any, Optional, List
@@ -88,6 +89,24 @@ class ModelRegistry:
                 "error": data.get("error")
             })
         return results
+
+    _lock = threading.Lock()
+
+    def predict(self, source, conf: float = 0.25, iou: float = 0.45, imgsz: int = 640):
+        """
+        Thread-safe inference. A single ultralytics YOLO object keeps predictor state
+        and is not safe to call from several threads at once, so image requests and
+        concurrent video jobs are serialised here.
+        """
+        model = self.get_model()
+        if model is None:
+            raise RuntimeError("YOLO model weights could not be loaded into memory.")
+        with self._lock:
+            return model.predict(source, conf=conf, iou=iou, imgsz=imgsz, verbose=False)
+
+    def class_names(self) -> list:
+        item = self._models.get("yolov8_primary") or {}
+        return list(item.get("classes") or [])
 
     @property
     def device(self) -> str:
