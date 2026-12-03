@@ -26,3 +26,6 @@ storage/jobs/*
 Thumbs.db
 .vscode/
 .idea/
+
+# Test caches
+.pytest_cache/

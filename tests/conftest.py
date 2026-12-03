@@ -1,0 +1,62 @@
+"""Shared pytest setup.
+
+The backend imports torch and ultralytics at module import time and loads a real
+YOLO checkpoint. Neither is needed to test the analytics and HTTP layers, so we
+install lightweight stub modules into `sys.modules` *before* anything from
+`backend` is imported, and point storage at a temporary directory.
+"""
+import os
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+_TMP = Path(tempfile.mkdtemp(prefix="trafficai-tests-"))
+_WEIGHTS = _TMP / "fake_best.pt"
+_WEIGHTS.write_bytes(b"not a real checkpoint")
+
+os.environ["STORAGE_DIR"] = str(_TMP / "storage")
+os.environ["JOBS_DIR"] = str(_TMP / "storage" / "jobs")
+os.environ["MODEL_PATH"] = str(_WEIGHTS)
+os.environ["WEBSITE_DIR"] = str(_TMP / "website")
+
+from fakes import FakeYOLO  # noqa: E402
+
+if "torch" not in sys.modules:
+    torch_stub = types.ModuleType("torch")
+    torch_stub.cuda = types.SimpleNamespace(is_available=lambda: False)
+    sys.modules["torch"] = torch_stub
+
+ultralytics_stub = types.ModuleType("ultralytics")
+ultralytics_stub.YOLO = FakeYOLO
+sys.modules["ultralytics"] = ultralytics_stub
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    """Install a fresh FakeYOLO as the registry's primary model and return it."""
+    from backend.services.model_registry import registry
+
+    model = FakeYOLO(str(_WEIGHTS))
+    entry = dict(registry._models.get("yolov8_primary", {}))
+    entry.update(instance=model, loaded=True, classes=list(model.names.values()))
+    monkeypatch.setitem(registry._models, "yolov8_primary", entry)
+    return model
+
+
+@pytest.fixture
+def client(fake_model):
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def jobs_dir():
+    from backend.config import settings
+
+    return Path(settings.JOBS_DIR)

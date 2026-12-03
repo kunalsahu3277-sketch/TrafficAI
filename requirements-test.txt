@@ -1,0 +1,13 @@
+# Lightweight dependencies for running the unit test suite.
+# torch and ultralytics are deliberately excluded: tests/conftest.py stubs them
+# and replaces the YOLO model with a deterministic fake.
+fastapi>=0.100.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+numpy>=1.24.0
+scipy>=1.10.0
+opencv-python-headless>=4.8.0
+pillow>=9.5.0
+python-multipart>=0.0.6
+httpx>=0.24.0
+pytest>=7.4.0
