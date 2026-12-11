@@ -27,6 +27,9 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Test caches
+.pytest_cache/
+
 # Generated analysis outputs at the repo root
 /annotated.mp4
 /annotated_web.mp4

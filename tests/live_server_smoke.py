@@ -1,3 +1,5 @@
+# Manual smoke test against a *running* server on port 8000 (not collected by pytest).
+# Usage: start the backend, then run `python tests/live_server_smoke.py`.
 import time
 import requests
 import sys
