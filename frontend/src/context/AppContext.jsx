@@ -1,55 +1,57 @@
-import { createContext, useContext, useReducer } from 'react';
+import { createContext, useContext, useEffect, useReducer, useRef } from 'react';
+import * as api from '../services/api';
 
-// Default application state
+// No analytical value is pre-filled: every number shown on the dashboard comes either from a
+// processed video (source 'video'), image detections (composition only, source 'image'), or
+// values the user typed on the Safety page (source 'manual').
+const EMPTY_GRID = Array(25).fill(0);
+
+export const DEFAULT_LINE = { x1: 0, y1: 0.58, x2: 1, y2: 0.58, thickness: null, orientation: 'horizontal' };
+
 const defaultState = {
-  serverStatus: 'checking', // 'checking' | 'online' | 'offline'
+  serverStatus: 'checking',
   serverLatency: null,
   serverClasses: ['Bike', 'Car', 'Person', 'Truck'],
-  
+
   ai: {
     kind: 'image',
-    file: null,
-    fileUrl: '',
-    annotatedVideoUrl: '',
-    videoViewMode: 'annotated',
-    sourceImg: null,
     confidence: 25,
-    running: false,
-    analyzed: false,
     error: '',
-    detections: [],
-    videoResult: null,
-    lastInferenceTime: null,
+    // image mode
+    images: [],          // {id, file, url, img, status, detections, error, inferenceMs, width, height}
+    activeImageId: null,
+    // video mode
+    videos: [],          // {id, file, url, status, progress, jobId, error, line, videoSize, results, statusInfo}
+    activeVideoId: null,
+    videoViewMode: 'annotated',
+    // shared video settings
+    ttcThreshold: 2.5,
+    autoTtc: false,
+    pixelToMeter: '',     // empty = auto (perspective self-calibration) / default
+    speedLimit: 30,
+    volumeInterval: 15,
   },
 
   params: {
-    win: 60, mpp: 0.05, limit: 30, basis: 'avg',
-    spdAvg: 31.8, spdMax: 42.0,
-    tvAvg: 406, tvMax: 480,
-    pvAvg: 214, pvMax: 260,
-    ttc: 2.9, wtPed: 18.6, wtVeh: 24.3,
+    limit: 30, basis: 'avg',
+    spdAvg: null, spdMax: null,
+    tvAvg: null, tvMax: null,
+    pvAvg: null, pvMax: null,
+    ttc: null, wtPed: null,
     ttcN: 0.3, wtN: 0.3,
-    pedCount: 1284, pedAvgV: 1.24, pedMaxV: 2.06,
-    vehCount: 2436, queue: 18.4, conflicts: 37,
+    pedCount: null, vehCount: null, conflicts: null,
     weights: { ttc: 0.5028, vs: 0.2562, tv: 0.1394, pv: 0.0670, wt: 0.0348 },
-    thresholds: { cri: 4000, pri: 1500, pei: 100000, ttc: 3.0, tv1: 150, tv2: 300, tv3: 450, pv1: 100, pv2: 200, pv3: 300 }
+    thresholds: { cri: 4000, pri: 1500, pei: 100000, ttc: 3.0 }
   },
 
-  composition: [
-    { name: 'Cars', color: '#3b82f6', percent: 45 },
-    { name: 'Bikes / 2W', color: '#06b6d4', percent: 32 },
-    { name: 'Trucks', color: '#8b5cf6', percent: 14 },
-    { name: 'Buses', color: '#f59e0b', percent: 6 },
-    { name: 'Other', color: '#64748b', percent: 3 }
-  ],
+  // Where the dashboard numbers come from
+  analysis: { source: 'none', label: '', jobId: null, results: null },
 
-  heatmap: [
-    0.15, 0.35, 0.55, 0.30, 0.10,
-    0.20, 0.45, 0.85, 0.65, 0.25,
-    0.30, 0.65, 0.95, 0.55, 0.30,
-    0.25, 0.50, 0.70, 0.40, 0.20,
-    0.10, 0.25, 0.35, 0.20, 0.10
-  ],
+  composition: [],
+  heatmap: EMPTY_GRID,
+  heatmapCounts: EMPTY_GRID,
+  heatmapShares: EMPTY_GRID,
+  conflictTypes: null,
 
   deficiencies: [
     { title: "Faded or missing pavement markings", desc: "Inspect and renew stop lines, lane separators, and zebra crossings." },
@@ -65,20 +67,75 @@ const defaultState = {
   observed: {}
 };
 
+// Map backend video results onto the dashboard/safety inputs. The safety parameters the
+// backend used are taken verbatim, so frontend and backend indices are identical.
+export function videoResultsToState(results) {
+  const s = results.safety_indices || {};
+  const p = s.parameters || {};
+  const c = results.conflict_analytics || {};
+  return {
+    params: {
+      limit: p.speed_limit ?? 30,
+      spdAvg: p.spd_avg ?? 0, spdMax: p.spd_max ?? 0,
+      tvAvg: p.tv_avg ?? 0, tvMax: p.tv_peak ?? 0,
+      pvAvg: p.pv_avg ?? 0, pvMax: p.pv_peak ?? 0,
+      ttc: p.ttc ?? null, wtPed: p.wt_ped ?? 0,
+      ttcN: p.TTCn ?? 0.3, wtN: p.WTn ?? 0.3,
+      pedCount: results.counts?.total_pedestrians ?? 0,
+      vehCount: results.counts?.total_vehicles ?? 0,
+      conflicts: c.total_conflicts ?? 0,
+    },
+    composition: results.composition || [],
+    heatmap: c.heatmap_5x5 || EMPTY_GRID,
+    heatmapCounts: c.heatmap_counts_5x5 || EMPTY_GRID,
+    heatmapShares: c.heatmap_share_5x5 || EMPTY_GRID,
+    conflictTypes: c.conflict_types || null,
+    analysis: { source: 'video', label: results.filename, jobId: results.job_id, results },
+  };
+}
+
+function updateItem(list, id, patch) {
+  return list.map(it => (it.id === id ? { ...it, ...(typeof patch === 'function' ? patch(it) : patch) } : it));
+}
+
 function appReducer(state, action) {
   switch (action.type) {
     case 'SET_SERVER_STATUS':
       return { ...state, serverStatus: action.payload.status, serverLatency: action.payload.latency, serverClasses: action.payload.classes || state.serverClasses };
     case 'SET_AI':
       return { ...state, ai: { ...state.ai, ...action.payload } };
+    case 'ADD_IMAGES':
+      return { ...state, ai: { ...state.ai, images: [...state.ai.images, ...action.items], activeImageId: state.ai.activeImageId || action.items[0]?.id || null } };
+    case 'UPDATE_IMAGE':
+      return { ...state, ai: { ...state.ai, images: updateItem(state.ai.images, action.id, action.patch) } };
+    case 'REMOVE_IMAGE': {
+      const images = state.ai.images.filter(i => i.id !== action.id);
+      const activeImageId = state.ai.activeImageId === action.id ? (images[0]?.id || null) : state.ai.activeImageId;
+      return { ...state, ai: { ...state.ai, images, activeImageId } };
+    }
+    case 'REPLACE_IMAGE':
+      return { ...state, ai: { ...state.ai, images: state.ai.images.map(i => (i.id === action.id ? action.item : i)), activeImageId: action.item.id } };
+    case 'REPLACE_VIDEO':
+      return { ...state, ai: { ...state.ai, videos: state.ai.videos.map(v => (v.id === action.id ? action.item : v)), activeVideoId: action.item.id } };
+    case 'ADD_VIDEOS':
+      return { ...state, ai: { ...state.ai, videos: [...state.ai.videos, ...action.items], activeVideoId: state.ai.activeVideoId || action.items[0]?.id || null } };
+    case 'UPDATE_VIDEO':
+      return { ...state, ai: { ...state.ai, videos: updateItem(state.ai.videos, action.id, action.patch) } };
+    case 'REMOVE_VIDEO': {
+      const videos = state.ai.videos.filter(v => v.id !== action.id);
+      const activeVideoId = state.ai.activeVideoId === action.id ? (videos[0]?.id || null) : state.ai.activeVideoId;
+      return { ...state, ai: { ...state.ai, videos, activeVideoId } };
+    }
+    case 'APPLY_VIDEO_RESULTS': {
+      const m = videoResultsToState(action.results);
+      return { ...state, ...m, params: { ...state.params, ...m.params } };
+    }
+    case 'APPLY_IMAGE_COMPOSITION':
+      return { ...state, composition: action.composition, analysis: state.analysis.source === 'video' ? state.analysis : { source: 'image', label: action.label, jobId: null, results: null } };
     case 'SET_PARAM':
-      return { ...state, params: { ...state.params, [action.key]: action.value } };
+      return { ...state, params: { ...state.params, [action.key]: action.value }, analysis: { ...state.analysis, source: 'manual', label: state.analysis.label ? `${state.analysis.label} (edited)` : 'Manual input' } };
     case 'SET_PARAMS':
       return { ...state, params: { ...state.params, ...action.payload } };
-    case 'SET_COMPOSITION':
-      return { ...state, composition: action.payload };
-    case 'SET_HEATMAP':
-      return { ...state, heatmap: action.payload };
     case 'TOGGLE_OBSERVED':
       return { ...state, observed: { ...state.observed, [action.idx]: !state.observed[action.idx] } };
     default:
@@ -88,8 +145,54 @@ function appReducer(state, action) {
 
 const AppContext = createContext();
 
+// Polls every queued/processing video job independently. Lives in the provider so jobs keep
+// progressing while the user is on other pages.
+function useJobPoller(state, dispatch) {
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  useEffect(() => {
+    let busy = false;
+    const timer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const active = stateRef.current.ai.videos.filter(v => v.jobId && (v.status === 'queued' || v.status === 'processing'));
+        await Promise.all(active.map(async v => {
+          try {
+            const st = await api.getJobStatus(v.jobId);
+            if (st.status === 'completed') {
+              const results = await api.getJobResults(v.jobId);
+              dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: { status: 'completed', progress: 100, results, statusInfo: st, annotatedUrl: api.getJobVideoUrl(v.jobId), pollErrors: 0 } });
+              const s = stateRef.current;
+              // feed the dashboard if this is the selected video or nothing measured is shown yet
+              // (never silently overwrite another video's results or manually entered values)
+              if (s.ai.activeVideoId === v.id || s.analysis.source === 'none' || s.analysis.source === 'image') {
+                dispatch({ type: 'APPLY_VIDEO_RESULTS', results });
+              }
+            } else if (st.status === 'failed') {
+              dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: { status: 'failed', error: st.error_message || 'Processing failed on server.', statusInfo: st } });
+            } else {
+              dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: { status: st.status, progress: st.progress, statusInfo: st, pollErrors: 0 } });
+            }
+          } catch (err) {
+            const n = (v.pollErrors || 0) + 1;
+            dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: n >= 10
+              ? { status: 'failed', error: `Lost contact with server while polling (${err.message}).`, pollErrors: n }
+              : { pollErrors: n } });
+          }
+        }));
+      } finally {
+        busy = false;
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [dispatch]);
+}
+
 export function AppProvider({ children }) {
   const [state, dispatch] = useReducer(appReducer, defaultState);
+  useJobPoller(state, dispatch);
   return (
     <AppContext.Provider value={{ state, dispatch }}>
       {children}

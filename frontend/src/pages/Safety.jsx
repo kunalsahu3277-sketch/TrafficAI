@@ -1,5 +1,5 @@
 import { useAppState } from '../context/AppContext';
-import { classifyIndices } from '../utils/calculations';
+import { classifyIndices, calculateIndices } from '../utils/calculations';
 
 export default function Safety() {
   const { state, dispatch } = useAppState();
@@ -8,16 +8,19 @@ export default function Safety() {
   const paramFields = [
     ['Speed Limit (km/h)', 'limit', 1],
     ['Avg Speed (km/h)', 'spdAvg', 0.5],
-    ['Max Speed (km/h)', 'spdMax', 0.5],
-    ['Avg Traffic Vol', 'tvAvg', 10],
-    ['Avg Ped Vol', 'pvAvg', 5],
-    ['Min TTC (s)', 'ttc', 0.1],
+    ['85th pct / Max Speed (km/h)', 'spdMax', 0.5],
+    ['Avg Traffic Vol (veh/h)', 'tvAvg', 10],
+    ['Peak Traffic Vol (veh/h)', 'tvMax', 10],
+    ['Avg Ped Vol (ped/h)', 'pvAvg', 5],
+    ['Peak Ped Vol (ped/h)', 'pvMax', 5],
+    ['Min TTC (s) — blank if no conflict', 'ttc', 0.1],
     ['Ped Wait Time (s)', 'wtPed', 1]
   ];
+  const calc = calculateIndices(state.params);
 
   // Live evaluated values
-  const currentPsi = res ? Math.round(res.indices.PSI) : 0;
-  const currentSri = res ? res.indices.SRI : 0;
+  const currentPsi = res ? Math.round(res.indices.PSI) : null;
+  const currentSri = res ? res.indices.SRI : null;
   const currentCri = res ? Math.round(res.indices.CRI) : 0;
   const currentPri = res ? Math.round(res.indices.PRI) : 0;
   const currentPei = res ? Math.round(res.indices.PEI) : 0;
@@ -43,12 +46,13 @@ export default function Safety() {
               <div>
                 <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>{c.name} ({c.key})</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 32, fontWeight: 800, color: 'var(--text-main)', margin: '6px 0' }}>{c.val}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.unit}</div>
               </div>
               <span className={`badge ${c.badge}`}>{c.label}</span>
             </div>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 12, lineHeight: 1.5 }}>{c.rec}</p>
           </div>
-        )) : <p>Indices calculating...</p>}
+        )) : <div className="card" style={{ gridColumn: 'span 2', fontSize: 13, color: 'var(--text-secondary)' }}>{calc.message}</div>}
       </div>
 
       {/* SECTION 3: Provisional categories and index-specific rules */}
@@ -70,7 +74,7 @@ export default function Safety() {
               PSI categories supplied for this project
             </h3>
             <span className="badge badge-blue" style={{ fontFamily: 'var(--font-mono)' }}>
-              Live PSI: {currentPsi} / 100
+              Live PSI: {currentPsi ?? '—'} / 100
             </span>
           </div>
 
@@ -87,53 +91,53 @@ export default function Safety() {
               <tbody>
                 {/* 0-30 */}
                 <tr style={{
-                  background: currentPsi <= 30 ? 'rgba(5, 150, 105, 0.08)' : '#ffffff',
+                  background: (res && currentPsi <= 30) ? 'rgba(5, 150, 105, 0.08)' : '#ffffff',
                   borderBottom: '1px solid #e2e8f0',
-                  fontWeight: currentPsi <= 30 ? 600 : 400
+                  fontWeight: (res && currentPsi <= 30) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#059669' }}>0–30</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>Low concern</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Routine monitoring; maintain pedestrian facilities, signs, markings and unobstructed routes.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {currentPsi <= 30 && <span className="badge badge-emerald">Active</span>}
+                    {(res && currentPsi <= 30) && <span className="badge badge-emerald">Active</span>}
                   </td>
                 </tr>
                 {/* 31-60 */}
                 <tr style={{
-                  background: (currentPsi >= 31 && currentPsi <= 60) ? 'rgba(2, 132, 199, 0.08)' : '#f8fafc',
+                  background: (res && (currentPsi >= 31 && currentPsi <= 60)) ? 'rgba(2, 132, 199, 0.08)' : '#f8fafc',
                   borderBottom: '1px solid #e2e8f0',
-                  fontWeight: (currentPsi >= 31 && currentPsi <= 60) ? 600 : 400
+                  fontWeight: (res && (currentPsi >= 31 && currentPsi <= 60)) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#0284c7' }}>31–60</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>Moderate concern</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Inspect crossing location, markings, signs, visibility, vehicle speeds and waiting conditions.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {(currentPsi >= 31 && currentPsi <= 60) && <span className="badge badge-cyan">Active</span>}
+                    {(res && (currentPsi >= 31 && currentPsi <= 60)) && <span className="badge badge-cyan">Active</span>}
                   </td>
                 </tr>
                 {/* 61-80 */}
                 <tr style={{
-                  background: (currentPsi >= 61 && currentPsi <= 80) ? 'rgba(217, 119, 6, 0.08)' : '#ffffff',
+                  background: (res && (currentPsi >= 61 && currentPsi <= 80)) ? 'rgba(217, 119, 6, 0.08)' : '#ffffff',
                   borderBottom: '1px solid #e2e8f0',
-                  fontWeight: (currentPsi >= 61 && currentPsi <= 80) ? 600 : 400
+                  fontWeight: (res && (currentPsi >= 61 && currentPsi <= 80)) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#d97706' }}>61–80</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>High concern</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Prioritise pedestrian safety assessment; investigate speed, conflicts, refuge or controlled crossing options where justified.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {(currentPsi >= 61 && currentPsi <= 80) && <span className="badge badge-amber">Active</span>}
+                    {(res && (currentPsi >= 61 && currentPsi <= 80)) && <span className="badge badge-amber">Active</span>}
                   </td>
                 </tr>
                 {/* 81-100 */}
                 <tr style={{
-                  background: currentPsi >= 81 ? 'rgba(225, 29, 72, 0.08)' : '#f8fafc',
-                  fontWeight: currentPsi >= 81 ? 600 : 400
+                  background: (res && currentPsi >= 81) ? 'rgba(225, 29, 72, 0.08)' : '#f8fafc',
+                  fontWeight: (res && currentPsi >= 81) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#e11d48' }}>81–100</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>Critical concern</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Detailed site assessment and applicable IRC warrant checks; stronger measures only where justified.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {currentPsi >= 81 && <span className="badge badge-rose">Active</span>}
+                    {(res && currentPsi >= 81) && <span className="badge badge-rose">Active</span>}
                   </td>
                 </tr>
               </tbody>
@@ -151,7 +155,7 @@ export default function Safety() {
               SRI categories
             </h3>
             <span className="badge badge-blue" style={{ fontFamily: 'var(--font-mono)' }}>
-              Live SRI: {currentSri.toFixed(2)} (Limit: {state.params.limit} km/h)
+              Live SRI: {currentSri != null ? currentSri.toFixed(2) : '—'} (Limit: {state.params.limit} km/h)
             </span>
           </div>
 
@@ -168,40 +172,40 @@ export default function Safety() {
               <tbody>
                 {/* SRI < 1 */}
                 <tr style={{
-                  background: currentSri < 1 ? 'rgba(5, 150, 105, 0.08)' : '#ffffff',
+                  background: (res && currentSri < 1) ? 'rgba(5, 150, 105, 0.08)' : '#ffffff',
                   borderBottom: '1px solid #e2e8f0',
-                  fontWeight: currentSri < 1 ? 600 : 400
+                  fontWeight: (res && currentSri < 1) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#059669' }}>SRI &lt; 1</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>Speed in numerator is below the applicable limit.</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Maintain signs/markings; monitor speed distribution and visibility.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {currentSri < 1 && <span className="badge badge-emerald">Active</span>}
+                    {(res && currentSri < 1) && <span className="badge badge-emerald">Active</span>}
                   </td>
                 </tr>
                 {/* SRI = 1 */}
                 <tr style={{
-                  background: Math.abs(currentSri - 1) < 0.01 ? 'rgba(2, 132, 199, 0.08)' : '#f8fafc',
+                  background: (res && Math.abs(currentSri - 1) < 0.01) ? 'rgba(2, 132, 199, 0.08)' : '#f8fafc',
                   borderBottom: '1px solid #e2e8f0',
-                  fontWeight: Math.abs(currentSri - 1) < 0.01 ? 600 : 400
+                  fontWeight: (res && Math.abs(currentSri - 1) < 0.01) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#0284c7' }}>SRI = 1</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>Speed in numerator equals the applicable limit.</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Check full speed distribution and intersection conditions.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {Math.abs(currentSri - 1) < 0.01 && <span className="badge badge-cyan">Active</span>}
+                    {(res && Math.abs(currentSri - 1) < 0.01) && <span className="badge badge-cyan">Active</span>}
                   </td>
                 </tr>
                 {/* SRI > 1 */}
                 <tr style={{
-                  background: currentSri > 1.01 ? 'rgba(225, 29, 72, 0.08)' : '#ffffff',
-                  fontWeight: currentSri > 1.01 ? 600 : 400
+                  background: (res && currentSri > 1.01) ? 'rgba(225, 29, 72, 0.08)' : '#ffffff',
+                  fontWeight: (res && currentSri > 1.01) ? 600 : 400
                 }}>
                   <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#e11d48' }}>SRI &gt; 1</td>
                   <td style={{ padding: '12px 16px', color: '#0f172a' }}>Speed in numerator exceeds the applicable limit.</td>
                   <td style={{ padding: '12px 16px', color: '#334155' }}>Investigate speeding, sight distance and suitable speed management; assess traffic calming only if appropriate.</td>
                   <td style={{ padding: '12px 16px', textAlign: 'center' }}>
-                    {currentSri > 1.01 && <span className="badge badge-rose">Active</span>}
+                    {(res && currentSri > 1.01) && <span className="badge badge-rose">Active</span>}
                   </td>
                 </tr>
               </tbody>
@@ -346,15 +350,15 @@ export default function Safety() {
       <div className="card">
         <div className="card-title">
           <span>Simulation Parameters Control</span>
-          <span className="badge badge-indigo">Live Recalculation</span>
+          <span className="badge badge-indigo">{state.analysis.source === 'video' ? 'Measured from video — editing switches to manual' : 'Live Recalculation'}</span>
         </div>
         <div className="grid g4" style={{ marginTop: 16 }}>
           {paramFields.map(([label, key, step]) => (
             <div key={key} className="input-label">
               <span>{label}</span>
               <input type="number" className="input-field" step={step}
-                value={state.params[key]}
-                onChange={e => dispatch({ type: 'SET_PARAM', key, value: parseFloat(e.target.value) || 0 })} />
+                value={state.params[key] ?? ''} placeholder="—"
+                onChange={e => { const v = parseFloat(e.target.value); dispatch({ type: 'SET_PARAM', key, value: Number.isFinite(v) ? v : null }); }} />
             </div>
           ))}
         </div>

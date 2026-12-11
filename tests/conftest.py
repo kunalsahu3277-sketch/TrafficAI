@@ -60,3 +60,23 @@ def jobs_dir():
     from backend.config import settings
 
     return Path(settings.JOBS_DIR)
+
+
+def write_test_video(path, w=320, h=240, fps=10.0, n=30):
+    """Write a tiny mp4 with a white box moving down 8 px per frame."""
+    import cv2
+    import numpy as np
+
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    assert writer.isOpened(), "OpenCV could not open an mp4v writer"
+    for i in range(n):
+        frame = np.zeros((h, w, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (100, 8 * i), (140, 8 * i + 20), (255, 255, 255), -1)
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+@pytest.fixture
+def tiny_video_bytes(tmp_path):
+    return write_test_video(tmp_path / "tiny.mp4").read_bytes()

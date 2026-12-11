@@ -1,69 +1,89 @@
+"""
+Multi-object tracking, line-crossing counting and per-track kinematics.
+
+Tracker
+-------
+IoU + centre-distance association solved with the Hungarian algorithm
+(scipy.optimize.linear_sum_assignment), a constant-velocity motion model for
+predicting where a lost object should be, and class voting (confidence-weighted
+majority over the track's life) so per-frame class flicker (Car <-> Truck) does
+not create duplicate counts. A track must be matched `min_hits` times before it
+is "confirmed"; unconfirmed one-off false positives are never counted.
+
+The tracker is instantiated per video job, so concurrent jobs can never share
+or mix track state.
+
+Kinematics
+----------
+All ground-plane quantities use the bottom-centre of the bounding box (the
+point where the object touches the road), projected to metres by a ground
+projector (see calibration.py: constant scale or self-calibrated perspective).
+Speed of a track = median over sliding windows of ~1 s of
+    |ground(t+W) - ground(t)| / W      [m/s]  (x3.6 -> km/h)
+which suppresses bounding-box jitter that frame-to-frame differences amplify.
+"""
 import math
 import logging
-from collections import defaultdict, deque
-from typing import Dict, List, Set, Tuple, Any, Optional
+from typing import Dict, List, Optional, Tuple, Any
+
 import numpy as np
 import cv2
+from scipy.optimize import linear_sum_assignment
 
 from backend.config import settings
+from backend.services.classes import PEDESTRIAN, VEHICLE_CLASSES
+from backend.services.counting import CountingLine, LineCrossingCounter
+from backend.services.calibration import as_projector, ConstantScale
 
 logger = logging.getLogger("neural_traffic.tracking_service")
 
+SPEED_WINDOW_SEC = 1.0
+MIN_SPEED_SPAN_SEC = 0.5
+VELOCITY_WINDOW_SEC = 0.6
+MAX_VEHICLE_SPEED_KMH = 100.0  # above this a per-vehicle speed is treated as a tracking error (urban scope)
+MAX_PED_SPEED_MPS = 3.5
+STATIONARY_PED_MPS = 0.3
+MOVING_VEHICLE_KMH = 3.0
 
-def auto_detect_counting_line(video_path: str, sample_frames: int = 40) -> float:
+
+# ---------------------------------------------------------------------------
+# Calibration helpers (kept from the original API)
+# ---------------------------------------------------------------------------
+def auto_detect_counting_line(video_path: str, sample_frames: int = 40, orientation: str = "horizontal") -> float:
     """
-    Auto-detect the best counting line Y-position by analysing motion density
-    across sampled frames.
-
-    Strategy:
-      1. Read ~sample_frames evenly spaced frames.
-      2. Compute frame-difference (motion) image and accumulate a per-row sum.
-      3. Restrict search to the central 30-70% of frame height (avoids sky/ground edges).
-      4. Pick the row with peak accumulated motion → that is where vehicles are most active.
-      5. Return as a ratio 0-1 (line_y / frame_height).
-
-    Falls back to settings.LINE_POSITION_RATIO if anything goes wrong.
+    Motion-density based placement. For a horizontal line returns the row ratio
+    (y / H) with the most frame-difference energy inside the central 30-70 %
+    band; for a vertical line the column ratio (x / W).
+    Falls back to settings.LINE_POSITION_RATIO.
     """
     try:
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
             return settings.LINE_POSITION_RATIO
-
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
-        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1
         step = max(1, total // sample_frames)
-
-        row_motion = np.zeros(h, dtype=np.float64)
-        prev_gray = None
-
-        for fi in range(0, min(total - 1, sample_frames * step), step):
+        acc = None
+        prev = None
+        for fi in range(0, max(1, min(total - 1, sample_frames * step)), step):
             cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
             ret, frame = cap.read()
             if not ret:
                 continue
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            if prev_gray is not None and prev_gray.shape == gray.shape:
-                diff = cv2.absdiff(gray, prev_gray)
-                # Per-row sum of motion
-                row_motion += diff.sum(axis=1).astype(np.float64)
-            prev_gray = gray
-
+            if prev is not None and prev.shape == gray.shape:
+                diff = cv2.absdiff(gray, prev).astype(np.float64)
+                prof = diff.sum(axis=1) if orientation == "horizontal" else diff.sum(axis=0)
+                acc = prof if acc is None else acc + prof
+            prev = gray
         cap.release()
-
-        if row_motion.max() == 0:
+        if acc is None or acc.max() == 0:
             return settings.LINE_POSITION_RATIO
-
-        # Restrict to central 30-70% band
-        lo = int(h * 0.30)
-        hi = int(h * 0.70)
-        search = row_motion[lo:hi]
-        best_local = int(np.argmax(search))
-        best_row = lo + best_local
-
-        ratio = round(best_row / h, 3)
-        logger.info(f"[AutoLine] Detected counting line at row {best_row}/{h} → ratio {ratio}")
+        n = len(acc)
+        lo, hi = int(n * 0.30), int(n * 0.70)
+        best = lo + int(np.argmax(acc[lo:hi]))
+        ratio = round(best / n, 3)
+        logger.info(f"[AutoLine] {orientation} line at {best}/{n} -> ratio {ratio}")
         return ratio
-
     except Exception as exc:
         logger.warning(f"[AutoLine] Failed ({exc}); using default {settings.LINE_POSITION_RATIO}")
         return settings.LINE_POSITION_RATIO
@@ -71,21 +91,12 @@ def auto_detect_counting_line(video_path: str, sample_frames: int = 40) -> float
 
 def auto_calibrate_ttc_threshold(speed_samples: List[float]) -> float:
     """
-    Auto-calibrate TTC conflict threshold based on observed vehicle speeds.
-
-    Logic (IRC / HCM-aligned):
-      - Slow traffic  (avg < 20 km/h)  → 3.5 s  (more time needed to react in dense urban)
-      - Normal traffic (20-40 km/h)    → 2.5 s  (default)
-      - Fast traffic  (> 40 km/h)      → 1.8 s  (higher speed → shorter reaction window)
-      - Very fast     (> 60 km/h)      → 1.2 s
-
-    Falls back to settings.TTC_CONFLICT_THRESHOLD_SEC if no speed data.
+    Speed-dependent TTC threshold (seconds) from the mean observed vehicle speed:
+    >60 km/h -> 1.2 s, >40 -> 1.8 s, 20-40 -> 2.5 s, <20 -> 3.5 s.
     """
     if not speed_samples:
         return settings.TTC_CONFLICT_THRESHOLD_SEC
-
     avg_speed = float(np.mean(speed_samples))
-
     if avg_speed > 60:
         threshold = 1.2
     elif avg_speed > 40:
@@ -94,295 +105,361 @@ def auto_calibrate_ttc_threshold(speed_samples: List[float]) -> float:
         threshold = 2.5
     else:
         threshold = 3.5
-
-    logger.info(f"[AutoTTC] avg_speed={avg_speed:.1f} km/h → TTC threshold={threshold}s")
+    logger.info(f"[AutoTTC] avg_speed={avg_speed:.1f} km/h -> TTC threshold={threshold}s")
     return threshold
 
 
-class CentroidTracker:
-    """
-    High-performance, pure-Python Euclidean centroid tracker.
-    Provides persistent track IDs across frames without requiring external C++
-    libraries (such as lap / lapjv) that exceed memory limits in constrained cloud runtimes.
-    """
-    def __init__(self, max_dist: float = 140.0, max_lost: int = 20):
-        self.next_id = 1
-        self.tracks: Dict[int, Dict[str, Any]] = {}
-        self.max_dist = max_dist
-        self.max_lost = max_lost
+# ---------------------------------------------------------------------------
+# Tracker
+# ---------------------------------------------------------------------------
+def _iou_matrix(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    ix1 = np.maximum(a[:, None, 0], b[None, :, 0])
+    iy1 = np.maximum(a[:, None, 1], b[None, :, 1])
+    ix2 = np.minimum(a[:, None, 2], b[None, :, 2])
+    iy2 = np.minimum(a[:, None, 3], b[None, :, 3])
+    inter = np.clip(ix2 - ix1, 0, None) * np.clip(iy2 - iy1, 0, None)
+    aa = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
+    bb = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+    union = aa[:, None] + bb[None, :] - inter
+    return np.where(union > 0, inter / np.maximum(union, 1e-9), 0.0)
 
-    def update(self, boxes: np.ndarray) -> List[int]:
-        if len(boxes) == 0:
-            for tid in list(self.tracks.keys()):
-                self.tracks[tid]["lost"] += 1
-                if self.tracks[tid]["lost"] > self.max_lost:
-                    del self.tracks[tid]
-            return []
 
-        centroids = [((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) for b in boxes]
-        assigned_ids = []
+class Track:
+    __slots__ = ("id", "bbox", "vx", "vy", "last_t", "first_t", "hits", "votes", "history", "matched_now", "last_conf")
 
-        if len(self.tracks) == 0:
-            for c in centroids:
-                tid = self.next_id
-                self.next_id += 1
-                self.tracks[tid] = {"cx": c[0], "cy": c[1], "lost": 0}
-                assigned_ids.append(tid)
-            return assigned_ids
+    def __init__(self, tid: int, bbox, cls: str, conf: float, t: float):
+        self.id = tid
+        self.bbox = np.array(bbox, dtype=np.float64)
+        self.vx = 0.0
+        self.vy = 0.0
+        self.last_t = t
+        self.first_t = t
+        self.hits = 1
+        self.votes: Dict[str, float] = {cls: conf}
+        self.history: List[Tuple[float, float, float, float]] = []  # (t, anchor_x, anchor_y, width)
+        self.matched_now = True
+        self.last_conf = conf
+        self._record(t)
 
-        track_ids = list(self.tracks.keys())
-        track_cents = [(self.tracks[t]["cx"], self.tracks[t]["cy"]) for t in track_ids]
+    def _record(self, t: float):
+        x1, y1, x2, y2 = self.bbox
+        self.history.append((t, (x1 + x2) / 2.0, y2, x2 - x1))
 
-        matched_tracks = set()
-        for c in centroids:
-            best_dist = float("inf")
-            best_tid = None
-            for tid, tc in zip(track_ids, track_cents):
-                if tid in matched_tracks:
+    @property
+    def cls(self) -> str:
+        return max(self.votes.items(), key=lambda kv: kv[1])[0]
+
+    def predicted(self, t: float) -> np.ndarray:
+        dt = t - self.last_t
+        return self.bbox + np.array([self.vx * dt, self.vy * dt, self.vx * dt, self.vy * dt])
+
+    def update(self, bbox, cls: str, conf: float, t: float):
+        bbox = np.array(bbox, dtype=np.float64)
+        dt = t - self.last_t
+        if dt > 0:
+            cx_old, cy_old = (self.bbox[0] + self.bbox[2]) / 2, (self.bbox[1] + self.bbox[3]) / 2
+            cx_new, cy_new = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+            a = 0.5
+            self.vx = a * (cx_new - cx_old) / dt + (1 - a) * self.vx
+            self.vy = a * (cy_new - cy_old) / dt + (1 - a) * self.vy
+        self.bbox = bbox
+        self.last_t = t
+        self.hits += 1
+        self.votes[cls] = self.votes.get(cls, 0.0) + conf
+        self.last_conf = conf
+        self.matched_now = True
+        self._record(t)
+
+
+class IoUTracker:
+    def __init__(self, max_age_sec: float = 1.0, min_hits: int = 3):
+        self.max_age = max_age_sec
+        self.min_hits = min_hits
+        self.tracks: Dict[int, Track] = {}
+        self.finished: Dict[int, Track] = {}
+        self._next_id = 1
+
+    def update(self, t: float, dets: List[Dict]) -> List[Tuple[Track, Dict]]:
+        for tr in self.tracks.values():
+            tr.matched_now = False
+        track_list = list(self.tracks.values())
+        matches: List[Tuple[Track, Dict]] = []
+        unmatched_dets = list(range(len(dets)))
+
+        if track_list and dets:
+            P = np.array([tr.predicted(t) for tr in track_list])
+            D = np.array([d["bbox"] for d in dets], dtype=np.float64)
+            iou = _iou_matrix(P, D)
+            pc = np.stack([(P[:, 0] + P[:, 2]) / 2, (P[:, 1] + P[:, 3]) / 2], 1)
+            dc = np.stack([(D[:, 0] + D[:, 2]) / 2, (D[:, 1] + D[:, 3]) / 2], 1)
+            dist = np.linalg.norm(pc[:, None, :] - dc[None, :, :], axis=2)
+            pdiag = np.hypot(P[:, 2] - P[:, 0], P[:, 3] - P[:, 1])
+            ddiag = np.hypot(D[:, 2] - D[:, 0], D[:, 3] - D[:, 1])
+            scale = np.maximum(np.maximum(pdiag[:, None], ddiag[None, :]), 1.0)
+            ndist = dist / scale
+            size_ratio = np.maximum(pdiag[:, None], ddiag[None, :]) / np.maximum(np.minimum(pdiag[:, None], ddiag[None, :]), 1.0)
+            # Distance gate (after constant-velocity prediction) grows with the time the track
+            # has been unseen: 0.3 box-diagonals + 1.5 diagonals per second of gap (max 1.0).
+            gap = np.array([max(0.0, t - tr.last_t) for tr in track_list])
+            ndist_max = np.minimum(1.0, 0.3 + 1.5 * gap)[:, None]
+            valid = ((iou >= 0.1) | (ndist < ndist_max)) & (size_ratio < 2.5)
+            # Pedestrian <-> vehicle class changes are almost always a different object
+            # (e.g. a rider whose scooter was missed in this frame): allow only with strong overlap.
+            tr_ped = np.array([tr.cls == PEDESTRIAN for tr in track_list])
+            det_ped = np.array([d["class_name"] == PEDESTRIAN for d in dets])
+            group_change = tr_ped[:, None] != det_ped[None, :]
+            valid &= ~group_change | (iou >= 0.3)
+            cost = (1.0 - iou) + 0.5 * np.minimum(ndist, 1.0) + 0.3 * group_change
+            cost = np.where(valid, cost, 1e6)
+            rows, cols = linear_sum_assignment(cost)
+            used = set()
+            for r, c in zip(rows, cols):
+                if cost[r, c] >= 1e5:
                     continue
-                d = math.hypot(c[0] - tc[0], c[1] - tc[1])
-                if d < best_dist and d <= self.max_dist:
-                    best_dist = d
-                    best_tid = tid
+                tr = track_list[r]
+                d = dets[c]
+                tr.update(d["bbox"], d["class_name"], d["confidence"], t)
+                matches.append((tr, d))
+                used.add(c)
+            unmatched_dets = [i for i in range(len(dets)) if i not in used]
 
-            if best_tid is not None:
-                self.tracks[best_tid]["cx"] = c[0]
-                self.tracks[best_tid]["cy"] = c[1]
-                self.tracks[best_tid]["lost"] = 0
-                matched_tracks.add(best_tid)
-                assigned_ids.append(best_tid)
-            else:
-                new_id = self.next_id
-                self.next_id += 1
-                self.tracks[new_id] = {"cx": c[0], "cy": c[1], "lost": 0}
-                assigned_ids.append(new_id)
+        for i in unmatched_dets:
+            d = dets[i]
+            tr = Track(self._next_id, d["bbox"], d["class_name"], d["confidence"], t)
+            self._next_id += 1
+            self.tracks[tr.id] = tr
+            matches.append((tr, d))
 
-        for tid in track_ids:
-            if tid not in matched_tracks:
-                self.tracks[tid]["lost"] += 1
-                if self.tracks[tid]["lost"] > self.max_lost:
-                    del self.tracks[tid]
+        for tid in list(self.tracks.keys()):
+            tr = self.tracks[tid]
+            if not tr.matched_now and (t - tr.last_t) > self.max_age:
+                self.finished[tid] = self.tracks.pop(tid)
+        return matches
 
-        return assigned_ids
+    def all_tracks(self) -> Dict[int, Track]:
+        out = dict(self.finished)
+        out.update(self.tracks)
+        return out
 
 
+# ---------------------------------------------------------------------------
+# Kinematics
+# ---------------------------------------------------------------------------
+def _ground(history, proj) -> List[Tuple[float, float, float]]:
+    """(t, X_m, Y_m) for history points that project onto the usable ground plane."""
+    out = []
+    for h in history:
+        g = proj.project(h[1], h[2])
+        if g is not None:
+            out.append((h[0], g[0], g[1]))
+    return out
+
+
+def track_speed_mps(history, proj, window: float = SPEED_WINDOW_SEC,
+                    min_span: float = MIN_SPEED_SPAN_SEC) -> Optional[float]:
+    """Median windowed ground speed (m/s); None if observed on the ground plane < min_span s."""
+    g = _ground(history, as_projector(proj))
+    if len(g) < 2:
+        return None
+    span = g[-1][0] - g[0][0]
+    if span < min_span:
+        return None
+    w = min(window, span)
+    speeds = []
+    j = 0
+    n = len(g)
+    for i in range(n):
+        ti = g[i][0]
+        j = max(j, i)
+        while j < n and g[j][0] - ti < w - 1e-9:
+            j += 1
+        if j >= n:
+            break
+        dt = g[j][0] - ti
+        speeds.append(math.hypot(g[j][1] - g[i][1], g[j][2] - g[i][2]) / dt)
+    return float(np.median(speeds)) if speeds else None
+
+
+def recent_velocity(history, proj, window: float = VELOCITY_WINDOW_SEC) -> Optional[Tuple[float, float]]:
+    """Ground velocity (m/s) over the last `window` seconds of the track."""
+    proj = as_projector(proj)
+    if len(history) < 2:
+        return None
+    t_now = history[-1][0]
+    k = len(history) - 1
+    while k > 0 and t_now - history[k - 1][0] <= window + 1e-9:
+        k -= 1
+    dt = t_now - history[k][0]
+    if dt < 0.2:
+        return None
+    a = proj.project(history[k][1], history[k][2])
+    b = proj.project(history[-1][1], history[-1][2])
+    if a is None or b is None:
+        return None
+    return ((b[0] - a[0]) / dt, (b[1] - a[1]) / dt)
+
+
+def stationary_time(history, proj, threshold_mps: float = STATIONARY_PED_MPS) -> float:
+    """Total seconds during which the object moved slower than threshold (0.5 s steps)."""
+    g = _ground(history, as_projector(proj))
+    total = 0.0
+    i = 0
+    while i < len(g) - 1:
+        j = i + 1
+        while j < len(g) - 1 and g[j][0] - g[i][0] < 0.5:
+            j += 1
+        dt = g[j][0] - g[i][0]
+        if 0 < dt <= 1.5:
+            v = math.hypot(g[j][1] - g[i][1], g[j][2] - g[i][2]) / dt
+            if v < threshold_mps:
+                total += dt
+        i = j
+    return total
+
+
+# ---------------------------------------------------------------------------
+# Per-job traffic tracker
+# ---------------------------------------------------------------------------
 class TrafficTracker:
-    """
-    Integrates object tracking, directional line crossing,
-    and calibrated speed/velocity estimation based on COUNTDETECTSINGLE27.PY and speed.py.
-    """
-    def __init__(
-        self,
-        frame_width: int,
-        frame_height: int,
-        fps: float = 30.0,
-        pixel_to_meter: float = None,
-        ped_pixel_to_meter: float = None,
-        line_ratio: float = None,
-        speed_limit_kmh: float = None
-    ):
+    def __init__(self, frame_width: int, frame_height: int, fps: float, line: CountingLine,
+                 pixel_to_meter: float = None, speed_limit_kmh: float = None,
+                 min_hits: int = 3, max_age_sec: float = 1.0, projector=None):
         self.w = frame_width
         self.h = frame_height
         self.fps = max(1.0, float(fps))
-        self.pixel_to_meter = pixel_to_meter or settings.PIXEL_TO_METER
-        self.ped_pixel_to_meter = ped_pixel_to_meter or settings.PED_PIXEL_TO_METER
-        self.speed_limit = speed_limit_kmh or settings.DEFAULT_SPEED_LIMIT_KMH
-        
-        # Counting line coordinates (default: 58% down the frame)
-        ratio = float(line_ratio) if line_ratio is not None and 0.05 <= line_ratio <= 0.95 else settings.LINE_POSITION_RATIO
-        self.line_ratio = round(ratio, 3)
-        self.line_y = int(self.h * ratio)
-        self.line_start = (0, self.line_y)
-        self.line_end = (self.w, self.line_y)
-        
-        # Internal pure-Python tracker fallback
-        self.centroid_tracker = CentroidTracker()
+        self.proj = projector or ConstantScale(float(pixel_to_meter or settings.PIXEL_TO_METER), calibrated=pixel_to_meter is not None)
+        self.speed_limit = float(speed_limit_kmh or settings.DEFAULT_SPEED_LIMIT_KMH)
+        self.line = line
+        self.counter = LineCrossingCounter(line)
+        self.tracker = IoUTracker(max_age_sec=max_age_sec, min_hits=min_hits)
+        self.min_hits = min_hits
+        self.active_vehicles_per_step: List[int] = []
+        self.steps = 0
 
-        # State tracking
-        self.track_history = defaultdict(lambda: deque(maxlen=30))
-        self.track_classes = {}
-        self.track_speeds = defaultdict(list)
-        self.counted_ids: Set[int] = set()
-        self.counted_pedestrians: Set[int] = set()
-        self.counted_vehicles: Set[int] = set()
-        
-        # Class-specific counts
-        self.class_counts: Dict[str, int] = defaultdict(int)
-        self.direction_counts = {"inbound": 0, "outbound": 0}
-        
-        # Temporal metrics
-        self.last_cross_time: Optional[float] = None
-        self.time_headways: List[float] = []
-        
-        # Cumulative analytics
-        self.all_vehicle_speeds: List[float] = []
-        self.all_pedestrian_speeds: List[float] = []
-        self.active_tracks_per_frame: List[int] = []
-        self.trajectories: Dict[int, List[Tuple[int, int]]] = defaultdict(lambda: deque(maxlen=60))
+    def process(self, t: float, dets: List[Dict]) -> Dict[str, Any]:
+        matches = self.tracker.update(t, dets)
+        out = []
+        active_veh = 0
+        for tr, d in matches:
+            hist = tr.history[-1]
+            if len(tr.history) >= 2:
+                prev = tr.history[-2]
+                jump = math.hypot(hist[1] - prev[1], hist[2] - prev[2])
+                bw, bh = tr.bbox[2] - tr.bbox[0], tr.bbox[3] - tr.bbox[1]
+                if jump > math.hypot(bw, bh):
+                    # anchor jumped more than one box diagonal in one step: an identity switch,
+                    # not motion. Forget the side memory so the jump cannot register as a crossing.
+                    self.counter.forget(tr.id)
+            if not self._truncated(tr.bbox):
+                # a box clipped by the frame edge does not show the real ground-contact point,
+                # so it must not decide which side of the line the object is on
+                self.counter.update(tr.id, (hist[1], hist[2]), t)
+            confirmed = tr.hits >= self.min_hits
+            cls = tr.cls
+            if confirmed and cls != PEDESTRIAN:
+                active_veh += 1
+            v = recent_velocity(tr.history, self.proj)
+            spd = math.hypot(*v) * 3.6 if v else 0.0
+            out.append({
+                "track_id": tr.id,
+                "bbox": [int(round(x)) for x in tr.bbox],
+                "class_name": cls,
+                "confidence": round(d["confidence"], 3),
+                "speed_kmh": round(spd, 1) if confirmed else 0.0,
+                "confirmed": confirmed,
+                "counted": tr.id in self.counter.crossed and confirmed,
+                "is_pedestrian": cls == PEDESTRIAN,
+            })
+        self.active_vehicles_per_step.append(active_veh)
+        self.steps += 1
+        return {"timestamp": round(t, 3), "detections": out}
 
-    def process_frame(self, frame_idx: int, results: Any, scale_x: float = 1.0, scale_y: float = 1.0) -> Dict[str, Any]:
+    def _truncated(self, bbox, margin: float = 3.0) -> bool:
         """
-        Process YOLO detection/track results for a single frame.
-        scale_x / scale_y: multiply bbox coords back to original resolution
-        when inference was run on a downscaled frame.
+        Left/right clipping shifts the visible box centre, so the anchor's x is unknown.
+        Bottom clipping is harmless: the true ground point lies at or below the frame edge,
+        i.e. on the same side as the clipped anchor for any line drawn inside the frame.
         """
-        current_time_sec = frame_idx / self.fps
-        active_ids_in_frame = 0
-        detections_out = []
+        return bbox[0] <= margin or bbox[2] >= self.w - margin
 
-        if results and results[0].boxes is not None and len(results[0].boxes) > 0:
-            boxes = results[0].boxes.xyxy.cpu().numpy().copy()  # writable copy
-            classes = results[0].boxes.cls.cpu().numpy()
-            confidences = results[0].boxes.conf.cpu().numpy()
-            model_names = results[0].names
+    def confirmed_tracks(self) -> Dict[int, Track]:
+        return {k: v for k, v in self.tracker.all_tracks().items() if v.hits >= self.min_hits}
 
-            # Scale bboxes back to original frame resolution (safe on numpy arrays)
-            if scale_x != 1.0 or scale_y != 1.0:
-                boxes[:, [0, 2]] *= scale_x
-                boxes[:, [1, 3]] *= scale_y
-
-            # Use Ultralytics tracker IDs if provided; otherwise use internal CentroidTracker
-            if results[0].boxes.id is not None:
-                track_ids = results[0].boxes.id.cpu().numpy()
-            else:
-                track_ids = self.centroid_tracker.update(boxes)
-
-            for box, tid_val, cls_float, conf_float in zip(boxes, track_ids, classes, confidences):
-                x1, y1, x2, y2 = map(int, box)
-                tid = int(tid_val)
-                cls_id = int(cls_float)
-                conf = float(conf_float)
-                class_name = model_names.get(cls_id, f"Class_{cls_id}")
-
-                self.track_classes[tid] = class_name
-                cx = (x1 + x2) // 2
-                cy = (y1 + y2) // 2
-                active_ids_in_frame += 1
-
-                is_ped = class_name.lower() in ["person", "pedestrian"]
-                p2m = self.ped_pixel_to_meter if is_ped else self.pixel_to_meter
-
-                # Speed and displacement calculation
-                speed_kmh = 0.0
-                speed_mps = 0.0
-
-                if tid in self.track_history and len(self.track_history[tid]) > 0:
-                    prev_cx, prev_cy, prev_f = self.track_history[tid][-1]
-                    dist_px = math.hypot(cx - prev_cx, cy - prev_cy)
-                    dt = (frame_idx - prev_f) / self.fps
-
-                    if dt > 0:
-                        dist_m = dist_px * p2m
-                        speed_mps = dist_m / dt
-                        speed_kmh = speed_mps * 3.6
-
-                        # Smooth with recent speeds
-                        if speed_kmh < 180.0:  # Filter out tracking glitch spikes
-                            self.track_speeds[tid].append(speed_kmh)
-                            avg_smoothed = sum(self.track_speeds[tid][-5:]) / len(self.track_speeds[tid][-5:])
-                            speed_kmh = avg_smoothed
-
-                # Save current point to history
-                self.track_history[tid].append((cx, cy, frame_idx))
-                self.trajectories[tid].append((cx, cy))
-
-                # Check line crossing
-                if len(self.track_history[tid]) >= 2:
-                    p1 = self.track_history[tid][-2]
-                    p2 = self.track_history[tid][-1]
-
-                    if tid not in self.counted_ids:
-                        crossed = (p1[1] < self.line_y <= p2[1]) or (p2[1] < self.line_y <= p1[1])
-                        if crossed:
-                            self.counted_ids.add(tid)
-                            self.class_counts[class_name] += 1
-
-                            # Direction detection (inbound = moving downwards)
-                            direction = "inbound" if p2[1] > p1[1] else "outbound"
-                            self.direction_counts[direction] += 1
-
-                            # Time headway
-                            if self.last_cross_time is not None:
-                                headway = current_time_sec - self.last_cross_time
-                                if 0.2 < headway < 60.0:
-                                    self.time_headways.append(round(headway, 2))
-                            self.last_cross_time = current_time_sec
-
-                            if is_ped:
-                                self.counted_pedestrians.add(tid)
-                                if speed_kmh > 0:
-                                    self.all_pedestrian_speeds.append(speed_kmh)
-                            else:
-                                self.counted_vehicles.add(tid)
-                                if speed_kmh > 0:
-                                    self.all_vehicle_speeds.append(speed_kmh)
-
-                detections_out.append({
-                    "track_id": tid,
-                    "bbox": [x1, y1, x2, y2],
-                    "class": class_name,
-                    "class_name": class_name,
-                    "confidence": round(conf, 3),
-                    "speed_kmh": round(speed_kmh, 1),
-                    "is_pedestrian": is_ped
-                })
-
-        self.active_tracks_per_frame.append(active_ids_in_frame)
-        return {
-            "frame_idx": frame_idx,
-            "timestamp": round(current_time_sec, 2),
-            "detections": detections_out,
-            "active_tracks": active_ids_in_frame
-        }
+    def live_counts(self) -> Tuple[int, int]:
+        tracks = self.tracker.all_tracks()
+        veh = sum(1 for tid in self.counter.crossed if tid in tracks and tracks[tid].hits >= self.min_hits and tracks[tid].cls != PEDESTRIAN)
+        ped = sum(1 for tr in tracks.values() if tr.hits >= self.min_hits and tr.cls == PEDESTRIAN)
+        return veh, ped
 
     def get_summary(self) -> Dict[str, Any]:
-        """Compiles finalized traffic metrics."""
-        # Fallback speed extraction if line was not crossed
-        if not self.all_vehicle_speeds:
-            for tid, speeds in self.track_speeds.items():
-                cname = self.track_classes.get(tid, "")
-                if cname.lower() not in ["person", "pedestrian"]:
-                    valid_spds = [s for s in speeds if 2.0 <= s <= 140.0]
-                    if valid_spds:
-                        self.all_vehicle_speeds.append(sum(valid_spds) / len(valid_spds))
+        tracks = self.confirmed_tracks()
+        veh_tracks = {k: t for k, t in tracks.items() if t.cls != PEDESTRIAN}
+        ped_tracks = {k: t for k, t in tracks.items() if t.cls == PEDESTRIAN}
 
-        if not self.all_pedestrian_speeds:
-            for tid, speeds in self.track_speeds.items():
-                cname = self.track_classes.get(tid, "")
-                if cname.lower() in ["person", "pedestrian"]:
-                    valid_spds = [s for s in speeds if 0.5 <= s <= 20.0]
-                    if valid_spds:
-                        self.all_pedestrian_speeds.append(sum(valid_spds) / len(valid_spds))
+        # --- line-crossing counts (vehicles and pedestrians separately) ---
+        crossings = []
+        for tid, ev in self.counter.crossed.items():
+            tr = tracks.get(tid)
+            if tr is None:
+                continue
+            crossings.append({"track_id": tid, "t": round(ev["t"], 3), "direction": ev["direction"], "class_name": tr.cls})
+        crossings.sort(key=lambda e: e["t"])
+        veh_cross = [c for c in crossings if c["class_name"] != PEDESTRIAN]
+        ped_cross = [c for c in crossings if c["class_name"] == PEDESTRIAN]
 
-        # Fallback counts if line crossing was missed
-        veh_count = len(self.counted_vehicles)
-        ped_count = len(self.counted_pedestrians)
-        if veh_count == 0:
-            veh_count = sum(1 for tid, cname in self.track_classes.items() if cname.lower() not in ["person", "pedestrian"])
-        if ped_count == 0:
-            ped_count = sum(1 for tid, cname in self.track_classes.items() if cname.lower() in ["person", "pedestrian"])
+        class_counts: Dict[str, int] = {}
+        for c in veh_cross:
+            class_counts[c["class_name"]] = class_counts.get(c["class_name"], 0) + 1
+        direction_counts = {"inbound": 0, "outbound": 0}
+        for c in veh_cross:
+            direction_counts[c["direction"]] += 1
 
-        avg_speed = round(float(np.mean(self.all_vehicle_speeds)), 1) if self.all_vehicle_speeds else 0.0
-        max_speed = round(float(np.max(self.all_vehicle_speeds)), 1) if self.all_vehicle_speeds else 0.0
-        violations = sum(1 for s in self.all_vehicle_speeds if s > self.speed_limit)
-        compliance = round(((len(self.all_vehicle_speeds) - violations) / max(1, len(self.all_vehicle_speeds))) * 100, 1)
+        observed_class_counts: Dict[str, int] = {}
+        for t in tracks.values():
+            observed_class_counts[t.cls] = observed_class_counts.get(t.cls, 0) + 1
 
-        avg_walk_speed = round(float(np.mean(self.all_pedestrian_speeds)) / 3.6, 2) if self.all_pedestrian_speeds else 1.2
-        max_walk_speed = round(float(np.max(self.all_pedestrian_speeds)) / 3.6, 2) if self.all_pedestrian_speeds else 1.8
-        avg_headway = round(float(np.mean(self.time_headways)), 2) if self.time_headways else 0.0
+        # --- vehicle speeds: one value per confirmed vehicle track ---
+        per_vehicle = []
+        stationary_vehicles = 0
+        for tid, t in veh_tracks.items():
+            v = track_speed_mps(t.history, self.proj)
+            if v is None:
+                continue
+            kmh = v * 3.6
+            if kmh > MAX_VEHICLE_SPEED_KMH:
+                continue  # physically implausible -> tracking error, excluded
+            if kmh < MOVING_VEHICLE_KMH:
+                stationary_vehicles += 1
+                continue
+            per_vehicle.append({"track_id": tid, "class_name": t.cls, "speed_kmh": round(kmh, 2),
+                                "crossed_line": tid in self.counter.crossed})
+        speeds = [p["speed_kmh"] for p in per_vehicle]
+
+        # --- pedestrians: unique confirmed tracks ---
+        walk_speeds = []
+        wait_times = []
+        ped_first_seen = []
+        for tid, t in ped_tracks.items():
+            ped_first_seen.append(t.first_t)
+            v = track_speed_mps(t.history, self.proj)
+            if v is not None and 0.2 <= v <= MAX_PED_SPEED_MPS:
+                walk_speeds.append(v)
+            wait_times.append(stationary_time(t.history, self.proj))
 
         return {
-            "total_counted": veh_count + ped_count,
-            "vehicle_count": veh_count,
-            "pedestrian_count": ped_count,
-            "class_counts": dict(self.class_counts) or {c: sum(1 for x in self.track_classes.values() if x == c) for c in set(self.track_classes.values())},
-            "direction_counts": self.direction_counts,
-            "avg_speed_kmh": avg_speed,
-            "max_speed_kmh": max_speed,
-            "speed_violations": violations,
-            "speed_compliance_rate": compliance,
-            "avg_walk_speed_mps": avg_walk_speed,
-            "max_walk_speed_mps": max_walk_speed,
-            "avg_time_headway_sec": avg_headway,
-            "line_ratio_used": self.line_ratio
+            "vehicle_count": len(veh_cross),
+            "pedestrian_count": len(ped_tracks),
+            "pedestrian_line_crossings": len(ped_cross),
+            "unique_vehicle_tracks": len(veh_tracks),
+            "class_counts": class_counts,
+            "observed_class_counts": observed_class_counts,
+            "direction_counts": direction_counts,
+            "vehicle_crossing_times": [c["t"] for c in veh_cross],
+            "pedestrian_first_seen_times": sorted(ped_first_seen),
+            "crossings": crossings,
+            "vehicle_speeds_kmh": speeds,
+            "per_vehicle_speeds": per_vehicle,
+            "stationary_vehicles": stationary_vehicles,
+            "walk_speeds_mps": walk_speeds,
+            "ped_wait_times_sec": wait_times,
         }
