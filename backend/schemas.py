@@ -51,6 +51,8 @@ class JobStatusResponse(BaseModel):
     eta_seconds: Optional[float] = None
     error_message: Optional[str] = None
     filename: Optional[str] = None
+    stage: Optional[str] = None  # "calibrating" or "tracking" while processing
+    calibration_progress: Optional[float] = None
     created_at: str
     completed_at: Optional[str] = None
 

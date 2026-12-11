@@ -104,7 +104,11 @@ class TrafficPipeline:
 
         meta = video_service.inspect_video(video_path)
         fps, w, h = meta["fps"], meta["width"], meta["height"]
-        total_frames = meta["total_frames"]
+        source_frames = meta["total_frames"]
+        cap_sec = float(settings.MAX_ANALYSIS_SECONDS or 0)
+        total_frames = min(source_frames, int(round(cap_sec * fps))) if cap_sec > 0 else source_frames
+        total_frames = max(1, total_frames)
+        truncated = total_frames < source_frames
         job["total_frames"] = total_frames
         job["fps"] = fps
 
@@ -142,7 +146,8 @@ class TrafficPipeline:
             projector = ConstantScale(p2m, calibrated=True)
         else:
             job["stage"] = "calibrating"
-            projector, calib_diag = self._auto_calibrate(video_path, total_frames, infer, w, h)
+            projector, calib_diag = self._auto_calibrate(video_path, total_frames, infer, w, h,
+                                                         samples=settings.CALIBRATION_SAMPLES, job=job)
             if projector is None:
                 projector = ConstantScale(p2m, calibrated=False)
         job["stage"] = "tracking"
@@ -163,7 +168,7 @@ class TrafficPipeline:
         try:
             while True:
                 ret, frame = cap.read()
-                if not ret:
+                if not ret or frame_idx >= total_frames:
                     break
                 decoded += 1
                 t = frame_idx / fps
@@ -176,6 +181,8 @@ class TrafficPipeline:
                     matched_now = [tr for tr in tracker.tracker.tracks.values()
                                    if tr.matched_now and tr.hits >= tracker.min_hits]
                     conflicts.update(t, matched_now)
+                    if settings.FRAME_YIELD_SEC > 0:
+                        time.sleep(settings.FRAME_YIELD_SEC)  # let status polls through on a 1-CPU host
 
                 if writer is not None:
                     vc, pc = tracker.live_counts()
@@ -243,6 +250,9 @@ class TrafficPipeline:
             why = (calib_diag or {}).get("reason", "")
             quality.append(f"Speeds use the default scale {settings.PIXEL_TO_METER} m/px (not calibrated for this camera"
                            f"{'; auto-calibration failed: ' + why if why else ''}); treat km/h values as rough estimates.")
+        if truncated:
+            quality.append(f"Only the first {duration:.0f}s of this {source_frames / fps:.0f}s video were analysed "
+                           f"(server limit MAX_ANALYSIS_SECONDS={cap_sec:.0f}).")
         if tv["basis"] != "observed_hourly":
             quality.append(f"Hourly volumes are normalised rates extrapolated from {duration:.1f}s of video.")
         missing = [c for c, ok in supported_classes(model_names).items() if not ok]
@@ -325,19 +335,24 @@ class TrafficPipeline:
         job["results"] = full_results
         logger.info(f"Job {job_id} completed in {full_results['processing_time_sec']}s")
 
-    def _auto_calibrate(self, video_path, total_frames, infer, w, h, samples: int = 60):
+    def _auto_calibrate(self, video_path, total_frames, infer, w, h, samples: int = 24, job=None):
         """Pre-pass: detect cars on evenly spaced frames and fit the perspective model."""
         cap = cv2.VideoCapture(str(video_path))
         boxes = []
         try:
-            step = max(1, total_frames // samples)
-            for fi in range(0, total_frames, step):
+            step = max(1, total_frames // max(1, samples))
+            frames = list(range(0, total_frames, step))
+            for n, fi in enumerate(frames):
+                if job is not None:
+                    job["calibration_progress"] = round(100.0 * n / max(1, len(frames)), 1)
                 cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
                 ok, frame = cap.read()
                 if not ok:
                     break
                 dets, _ = infer(frame)
                 boxes.extend(d["bbox"] for d in dets if d["class_name"] == "Car")
+                if settings.FRAME_YIELD_SEC > 0:
+                    time.sleep(settings.FRAME_YIELD_SEC)
         finally:
             cap.release()
         model, diag = fit_perspective(boxes, w, h, settings.ASSUMED_HFOV_DEG, settings.MAX_GROUND_RANGE_M)

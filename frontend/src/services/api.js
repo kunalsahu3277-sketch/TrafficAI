@@ -5,7 +5,9 @@ export const API_BASE = (import.meta.env.VITE_API_URL || HOSTED_BACKEND_URL).rep
 async function errorFrom(res) {
   const err = await res.json().catch(() => ({}));
   const detail = Array.isArray(err.detail) ? err.detail.map(d => d.msg).join('; ') : err.detail;
-  return new Error(detail || `Server error ${res.status}`);
+  const e = new Error(detail || `Server error ${res.status}`);
+  e.status = res.status;
+  return e;
 }
 
 export async function checkHealth() {

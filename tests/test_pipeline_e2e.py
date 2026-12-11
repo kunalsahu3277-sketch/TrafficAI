@@ -70,3 +70,24 @@ def test_pipeline_marks_job_failed_without_model(synthetic_video, monkeypatch):
     job = run(p, "job_e2e_fail", synthetic_video, conf=0.25, iou=0.45)
     assert job["status"] == "failed"
     assert "could not be loaded" in job["error_message"]
+
+
+def test_long_videos_are_capped_to_max_analysis_seconds(synthetic_video, fake_model, monkeypatch):
+    from backend.config import settings
+
+    # The 30-frame test clip runs at 10 fps (3 s); cap analysis at 1 s.
+    monkeypatch.setattr(settings, "MAX_ANALYSIS_SECONDS", 1.0)
+    fake_model.detector = _moving_car
+    p = TrafficPipeline()
+    job = run(p, "job_e2e_capped", synthetic_video, pixel_to_meter=0.05)
+    assert job["status"] == "completed", job.get("error_message")
+    assert job["total_frames"] == 10 and job["current_frame"] == 10
+    notes = p.get_job_results("job_e2e_capped")["data_quality"]
+    assert any("first 1s" in n for n in notes)
+
+
+def test_only_one_video_is_processed_at_a_time_by_default():
+    from backend.config import settings
+
+    assert settings.MAX_CONCURRENT_JOBS == 1
+    assert TrafficPipeline().executor._max_workers == 1
