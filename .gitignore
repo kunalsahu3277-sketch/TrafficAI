@@ -29,3 +29,11 @@ Thumbs.db
 
 # Test caches
 .pytest_cache/
+
+# Generated analysis outputs at the repo root
+/annotated.mp4
+/annotated_web.mp4
+/results.json
+
+# Editor scratch files (VS Code Code Runner)
+tempCodeRunnerFile.py
