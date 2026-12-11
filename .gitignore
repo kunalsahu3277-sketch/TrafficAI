@@ -34,3 +34,6 @@ Thumbs.db
 
 # Editor scratch files (VS Code Code Runner)
 tempCodeRunnerFile.py
+
+# Local-only env overrides (must not reach production builds)
+*.local

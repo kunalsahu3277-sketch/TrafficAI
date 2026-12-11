@@ -102,9 +102,9 @@ export default function Dashboard({ onNavigate }) {
                 {res ? res.cards[0].rec : 'Complete parameters to view site safety recommendations.'}
               </div>
               <div style={{ marginTop: 14, display: 'flex', gap: 12, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                <span>TTC Factor: <b>{state.params.weights.ttc * 100}%</b></span>
-                <span>Speed Factor: <b>{state.params.weights.vs * 100}%</b></span>
-                <span>Volume: <b>{state.params.weights.tv * 100}%</b></span>
+                <span>TTC Factor: <b>{+(state.params.weights.ttc * 100).toFixed(2)}%</b></span>
+                <span>Speed Factor: <b>{+(state.params.weights.vs * 100).toFixed(2)}%</b></span>
+                <span>Volume: <b>{+(state.params.weights.tv * 100).toFixed(2)}%</b></span>
               </div>
             </div>
           </div>
