@@ -58,7 +58,7 @@ class FakeYOLO:
             lambda i, img: [(10, 20, 110, 220, 0.91, 1), (300, 40, 340, 140, 0.55, 2)]
         )
 
-    def predict(self, image, conf=0.25, iou=0.45, verbose=False):
+    def predict(self, image, conf=0.25, iou=0.45, verbose=False, **kwargs):
         dets = self.detector(self.calls, image)
         self.calls += 1
         return make_results(dets, names=self.names)

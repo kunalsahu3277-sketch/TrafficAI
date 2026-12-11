@@ -36,7 +36,7 @@ class TestPredict:
         assert body["total_detections"] == 2
         assert body["vehicle_count"] == 1
         assert body["pedestrian_count"] == 1
-        assert body["class_counts"] == {"Car": 1, "Person": 1}
+        assert body["class_counts"] == {"Car": 1, "Pedestrian": 1}
         assert body["detections"][0]["bbox"] == [10.0, 20.0, 110.0, 220.0]
         assert body["detections"][0]["confidence"] == 0.91
         assert fake_model.calls == 1
@@ -54,12 +54,12 @@ class TestPredict:
 
 
 class TestVideoUpload:
-    def test_accepts_video_and_dispatches_job(self, client, monkeypatch, jobs_dir):
+    def test_accepts_video_and_dispatches_job(self, client, monkeypatch, jobs_dir, tiny_video_bytes):
         calls = []
         monkeypatch.setattr(pipeline, "submit_job", lambda *a, **k: calls.append((a, k)))
         r = client.post(
             "/api/video/analyze",
-            files={"file": ("clip.mp4", b"\x00" * 1024, "video/mp4")},
+            files={"file": ("clip.mp4", tiny_video_bytes, "video/mp4")},
             data={"conf": "0.4", "line_ratio": "0.6", "ttc_threshold": "2.0"},
         )
         assert r.status_code == 200
@@ -67,11 +67,12 @@ class TestVideoUpload:
         job_id = body["job_id"]
         assert body["status"] == "queued"
         assert body["poll_url"] == f"/api/jobs/{job_id}"
-        assert (jobs_dir / job_id / "input.mp4").stat().st_size == 1024
+        assert (jobs_dir / job_id / "input.mp4").stat().st_size == len(tiny_video_bytes)
 
         (args, kwargs), = calls
         assert args[0] == job_id
-        assert kwargs == {"conf": 0.4, "iou": 0.45, "line_ratio": 0.6, "ttc_threshold": 2.0}
+        assert {k: kwargs[k] for k in ("conf", "iou", "line_ratio", "ttc_threshold")} == {
+            "conf": 0.4, "iou": 0.45, "line_ratio": 0.6, "ttc_threshold": 2.0}
 
         status = client.get(f"/api/jobs/{job_id}").json()
         assert status["status"] == "queued" and status["progress"] == 0.0
@@ -81,7 +82,7 @@ class TestVideoUpload:
 
     @pytest.mark.parametrize(
         "name,content,code",
-        [("clip.txt", b"abc", 400), ("clip.mp4", b"", 400)],
+        [("clip.txt", b"abc", 400), ("clip.mp4", b"", 400), ("clip.mp4", b"\x00" * 1024, 400)],
     )
     def test_rejects_bad_uploads(self, client, monkeypatch, name, content, code):
         monkeypatch.setattr(pipeline, "submit_job", lambda *a, **k: pytest.fail("should not dispatch"))

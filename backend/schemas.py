@@ -24,6 +24,7 @@ class DetectionItem(BaseModel):
     bbox: List[float] = Field(..., description="[x1, y1, x2, y2] coordinates")
     confidence: float
     class_name: str
+    raw_class: Optional[str] = None
     track_id: Optional[int] = None
     speed_kmh: Optional[float] = None
 
@@ -34,6 +35,10 @@ class ImagePredictResponse(BaseModel):
     class_counts: Dict[str, int]
     detections: List[DetectionItem]
     inference_time_ms: float
+    image_width: Optional[int] = None
+    image_height: Optional[int] = None
+    postprocessing: Dict[str, int] = {}
+    class_support: Dict[str, bool] = {}
 
 class JobStatusResponse(BaseModel):
     job_id: str
@@ -45,6 +50,7 @@ class JobStatusResponse(BaseModel):
     elapsed_seconds: float = 0.0
     eta_seconds: Optional[float] = None
     error_message: Optional[str] = None
+    filename: Optional[str] = None
     created_at: str
     completed_at: Optional[str] = None
 

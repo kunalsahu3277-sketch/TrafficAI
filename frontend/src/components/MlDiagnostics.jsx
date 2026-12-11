@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 
-// Reference dataset representing traffic object classes in (Aspect Ratio [w/h], Normalized Scale/Speed)
+// Illustrative teaching dataset (hand-placed points, not model outputs) in (Aspect Ratio [w/h], Normalized Scale)
 const BASE_TRAINING_SET = [
   // Cars (w/h ~ 1.3 - 2.0, scale ~ 0.4 - 0.7)
   { id: 'c1', label: 'Car', x: 1.45, y: 0.52, color: '#2563eb' },
@@ -19,11 +19,11 @@ const BASE_TRAINING_SET = [
   { id: 'b5', label: 'Bike', x: 0.68, y: 0.28, color: '#0284c7' },
 
   // Pedestrians / VRU (w/h ~ 0.25 - 0.5, scale ~ 0.15 - 0.30)
-  { id: 'p1', label: 'Person', x: 0.35, y: 0.22, color: '#059669' },
-  { id: 'p2', label: 'Person', x: 0.40, y: 0.26, color: '#059669' },
-  { id: 'p3', label: 'Person', x: 0.32, y: 0.18, color: '#059669' },
-  { id: 'p4', label: 'Person', x: 0.45, y: 0.29, color: '#059669' },
-  { id: 'p5', label: 'Person', x: 0.30, y: 0.20, color: '#059669' },
+  { id: 'p1', label: 'Pedestrian', x: 0.35, y: 0.22, color: '#059669' },
+  { id: 'p2', label: 'Pedestrian', x: 0.40, y: 0.26, color: '#059669' },
+  { id: 'p3', label: 'Pedestrian', x: 0.32, y: 0.18, color: '#059669' },
+  { id: 'p4', label: 'Pedestrian', x: 0.45, y: 0.29, color: '#059669' },
+  { id: 'p5', label: 'Pedestrian', x: 0.30, y: 0.20, color: '#059669' },
 
   // Trucks & Heavy Commercial (w/h ~ 2.0 - 2.8, scale ~ 0.75 - 0.95)
   { id: 't1', label: 'Truck', x: 2.20, y: 0.82, color: '#7c3aed' },
@@ -33,7 +33,7 @@ const BASE_TRAINING_SET = [
   { id: 't5', label: 'Truck', x: 2.30, y: 0.85, color: '#7c3aed' },
 ];
 
-export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap, overlayActive = false }) {
+export default function MlDiagnostics({ detections = [], imageSize = null, onToggleOverlayHeatmap, overlayActive = false }) {
   const [activeTab, setActiveTab] = useState('knn'); // 'knn' | 'svm' | 'heatmap' | 'cm'
 
   // -----------------------------
@@ -119,50 +119,53 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
   const [heatRadius, setHeatRadius] = useState(35);
   const [heatOpacity, setHeatOpacity] = useState(80);
 
-  // 8x8 Spatial approach matrix representing intersection coordinates
-  const spatialMatrix = useMemo(() => {
-    // Generate realistic density distribution across approaches
-    const grid = [];
-    for (let r = 0; r < 8; r++) {
-      const row = [];
-      for (let c = 0; c < 8; c++) {
-        // High density in central intersection box (r=3..4, c=3..4) and west-to-east lane (r=3..4)
-        const distCenter = Math.hypot(r - 3.5, c - 3.5);
-        let val = Math.max(0.05, 1 - distCenter * 0.28);
-        // Add directional bias for turning movements
-        if ((r === 2 && c === 4) || (r === 4 && c === 3)) val += 0.25;
-        row.push(Math.min(1.0, Math.max(0.04, val)));
-      }
-      grid.push(row);
+  // 8x8 density of detection centroids in the analysed image (counts normalised to the busiest
+  // sector). Empty until an image has been analysed — no synthetic pattern.
+  const spatial = useMemo(() => {
+    const counts = Array.from({ length: 8 }, () => Array(8).fill(0));
+    if (detections.length && imageSize?.width && imageSize?.height) {
+      detections.forEach(d => {
+        const [x1, y1, x2, y2] = d.bbox;
+        const c = Math.min(7, Math.max(0, Math.floor(((x1 + x2) / 2) / imageSize.width * 8)));
+        const r = Math.min(7, Math.max(0, Math.floor(((y1 + y2) / 2) / imageSize.height * 8)));
+        counts[r][c] += 1;
+      });
     }
-    return grid;
-  }, []);
+    const max = Math.max(0, ...counts.flat());
+    let hot = null;
+    counts.forEach((row, r) => row.forEach((n, c) => { if (n > 0 && (!hot || n > hot.n)) hot = { r, c, n }; }));
+    return { counts, max, hot, total: counts.flat().reduce((a, b) => a + b, 0), grid: counts.map(row => row.map(n => (max ? n / max : 0))) };
+  }, [detections, imageSize]);
+  const spatialMatrix = spatial.grid;
 
   // -----------------------------
   // 4. Confusion Matrix Data
   // -----------------------------
-  const cmClasses = ['Car', 'Bike', 'Person', 'Truck', 'Bus'];
-  // Real benchmarked confusion counts for YOLOv8 traffic model
+  // Sample matrix shipped with the project (confusion_matrix.png, N = 19 annotated objects + 1
+  // background false positive). It covers only the 4 classes best.pt can output; there is no Auto
+  // or Bus class. Not an independent, full validation-set benchmark.
+  const cmClasses = ['Car', 'Bike', 'Pedestrian', 'Truck', 'Background'];
   const rawCM = [
-    [412, 12,  4,  8,  2], // Actual Car
-    [  9, 284, 11,  1,  0], // Actual Bike
-    [  3,  14, 196, 0,  0], // Actual Person
-    [  7,   1,  0, 94,  5], // Actual Truck
-    [  2,   0,  0,  4, 48], // Actual Bus
+    [3, 0, 0, 0, 0], // Actual Car
+    [0, 4, 0, 0, 1], // Actual Bike (1 missed)
+    [0, 0, 2, 0, 0], // Actual Pedestrian
+    [0, 1, 0, 8, 0], // Actual Truck
+    [0, 0, 0, 1, 0], // Background (false detection)
   ];
+  const objectClasses = cmClasses.length - 1;
 
   const cmMetrics = useMemo(() => {
     let totalSamples = 0;
     let totalCorrect = 0;
     const perClass = [];
 
-    cmClasses.forEach((cls, i) => {
+    cmClasses.slice(0, objectClasses).forEach((cls, i) => {
       const tp = rawCM[i][i];
       let fn = 0;
       for (let j = 0; j < cmClasses.length; j++) {
         fn += rawCM[i][j];
       }
-      let fp = 0;
+      let fp = 0; // column total = all predictions of this class (incl. background false positives)
       for (let j = 0; j < cmClasses.length; j++) {
         fp += rawCM[j][i];
       }
@@ -313,16 +316,16 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
             {/* Legend */}
             <div style={{ display: 'flex', gap: 16, marginTop: 12, fontSize: 11.5, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#2563eb' }}></span> Cars
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#2563eb' }}></span> Car
               </span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#0284c7' }}></span> Bikes / 2W
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#0284c7' }}></span> Bike
               </span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#059669' }}></span> Pedestrians (VRU)
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#059669' }}></span> Pedestrian
               </span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#7c3aed' }}></span> Heavy Trucks
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#7c3aed' }}></span> Truck
               </span>
             </div>
           </div>
@@ -451,7 +454,7 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
                   const cx = 40 + (pt.x / 2.8) * 460;
                   const cy = 240 - pt.y * 220;
                   const isSupportVector = Math.abs((1.2 * pt.x + 1.8 * pt.y - svmMetrics.b) / svmMetrics.normW) < 0.22;
-                  const isVru = pt.label === 'Person' || pt.label === 'Bike';
+                  const isVru = pt.label === 'Pedestrian' || pt.label === 'Bike';
                   const dotColor = isVru ? 'var(--emerald)' : 'var(--blue)';
 
                   return (
@@ -583,10 +586,10 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <div>
                 <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-main)' }}>
-                  Intersection Spatial Trajectory Density Grid (8×8 Approach Sectors)
+                  Detection Centroid Density Grid (8×8 Image Sectors)
                 </span>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Evaluates vehicle accumulation, deceleration zones, and pedestrian conflict hotspots
+                  {spatial.total ? `${spatial.total} detections in the analysed image · value = count relative to the busiest sector` : 'Analyse an image to populate — empty until then'}
                 </div>
               </div>
               <button
@@ -619,9 +622,9 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
                         opacity: (heatOpacity / 100),
                         boxShadow: val > 0.7 ? '0 0 10px rgba(239, 68, 68, 0.4)' : 'none'
                       }}
-                      title={`Sector [${r+1},${c+1}]: ${(val * 100).toFixed(0)}% trajectory density`}
+                      title={`Sector [${r+1},${c+1}]: ${spatial.counts[r][c]} detection(s)`}
                     >
-                      {Math.round(val * 99)}
+                      {spatial.counts[r][c] || ''}
                     </div>
                   );
                 })
@@ -630,9 +633,9 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
 
             {/* Scale legend */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 16, fontSize: 12 }}>
-              <span style={{ color: 'var(--text-muted)' }}>Low Conflict (0%)</span>
+              <span style={{ color: 'var(--text-muted)' }}>0 detections</span>
               <div style={{ width: 140, height: 10, borderRadius: 5, background: 'linear-gradient(to right, #eff6ff, #93c5fd, #3b82f6, #f59e0b, #ef4444)' }}></div>
-              <span style={{ color: 'var(--rose)', fontWeight: 700 }}>Peak Critical (100%)</span>
+              <span style={{ color: 'var(--rose)', fontWeight: 700 }}>{spatial.max || '—'} (busiest sector)</span>
             </div>
           </div>
 
@@ -640,19 +643,19 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ background: 'var(--rose-subtle)', border: '1px solid var(--rose-border)', borderRadius: 'var(--radius-md)', padding: 16 }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--rose)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Conflict Hotspot Detected
+                Densest Detection Sector
               </div>
               <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-main)', margin: '6px 0 2px' }}>
-                Sector (4, 4): Central Crossing
+                {spatial.hot ? `Sector (${spatial.hot.r + 1}, ${spatial.hot.c + 1})` : 'No detections yet'}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                Trajectory Cross-Density: <b style={{ color: 'var(--rose)' }}>98.4%</b> (High Pedestrian Interaction)
+                {spatial.hot ? <>Holds <b style={{ color: 'var(--rose)' }}>{spatial.hot.n}</b> of {spatial.total} detections ({Math.round(spatial.hot.n / spatial.total * 100)}%) in this single image. Conflicts need video (see Heatmap page).</> : 'Run image inference to locate where road users concentrate.'}
               </div>
 
               <div style={{ marginTop: 12, padding: 10, background: '#ffffff', borderRadius: 'var(--radius-sm)', border: '1px solid var(--rose-border)', fontSize: 12 }}>
                 <div style={{ fontWeight: 600, color: 'var(--text-main)', marginBottom: 4 }}>Engineering Recommendation:</div>
                 <div style={{ color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                  Implement leading pedestrian interval (LPI) of 4-6 seconds to clear Sector (4,4) before turning movements resume.
+                  A single frame shows occupancy, not risk. Use video analysis for TTC conflicts before recommending treatments such as a leading pedestrian interval.
                 </div>
               </div>
             </div>
@@ -676,7 +679,7 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
               </div>
 
               <div style={{ padding: 12, background: 'var(--blue-subtle)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--blue-border)', fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                💡 <b>Real-time Vision Sync:</b> When you run inference on images or video, bounding box centroids automatically update this spatial distribution matrix.
+                💡 <b>Vision Sync:</b> Image inference results update this grid from the bounding-box centroids of the selected image.
               </div>
             </div>
           </div>
@@ -696,7 +699,7 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
                   YOLOv8 Multi-Class Confusion Matrix (Ground Truth vs Predicted)
                 </span>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Evaluated across test benchmark partition (N = {cmMetrics.totalSamples} labeled objects)
+                  Small reference sample shipped with the project (confusion_matrix.png, N = {cmMetrics.totalSamples} labelled objects) — not a full validation benchmark
                 </div>
               </div>
               <span className="badge badge-emerald">
@@ -776,13 +779,13 @@ export default function MlDiagnostics({ detections = [], onToggleOverlayHeatmap,
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ background: 'var(--blue-subtle)', border: '1px solid var(--blue-border)', borderRadius: 'var(--radius-md)', padding: 16 }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--blue)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                YOLOv8 Model Accuracy Score
+                Sample Accuracy (N = {cmMetrics.totalSamples})
               </div>
               <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--text-main)', margin: '4px 0 2px', fontFamily: 'var(--font-mono)' }}>
                 {cmMetrics.accuracy}%
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                Macro F1-Score: <b style={{ color: 'var(--blue)' }}>{cmMetrics.meanF1}%</b> · mAP@50: <b style={{ color: 'var(--emerald)' }}>96.1%</b>
+                Macro F1-Score: <b style={{ color: 'var(--blue)' }}>{cmMetrics.meanF1}%</b> · mAP: not available (no validation run in repository)
               </div>
             </div>
 
