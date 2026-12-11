@@ -145,6 +145,8 @@ function appReducer(state, action) {
 
 const AppContext = createContext();
 
+const MAX_POLL_ERRORS = 90; // 90 polls x 2 s = 3 minutes of failed polls before giving up
+
 // Polls every queued/processing video job independently. Lives in the provider so jobs keep
 // progressing while the user is on other pages.
 function useJobPoller(state, dispatch) {
@@ -176,9 +178,16 @@ function useJobPoller(state, dispatch) {
               dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: { status: st.status, progress: st.progress, statusInfo: st, pollErrors: 0 } });
             }
           } catch (err) {
+            if (err.status === 404) {
+              // The server no longer knows this job: it restarted (e.g. out of memory) and in-progress jobs were lost.
+              dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: { status: 'failed', pollErrors: 0,
+                error: 'The server restarted and lost this job. Press retry to upload it again.' } });
+              return;
+            }
+            // Network errors: the server may be busy or restarting. Keep trying for ~3 minutes.
             const n = (v.pollErrors || 0) + 1;
-            dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: n >= 10
-              ? { status: 'failed', error: `Lost contact with server while polling (${err.message}).`, pollErrors: n }
+            dispatch({ type: 'UPDATE_VIDEO', id: v.id, patch: n >= MAX_POLL_ERRORS
+              ? { status: 'failed', error: `Lost contact with the server for over 3 minutes (${err.message}). Press retry to upload again.`, pollErrors: n }
               : { pollErrors: n } });
           }
         }));

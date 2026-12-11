@@ -731,7 +731,11 @@ export default function YoloStudio() {
                   {['uploading', 'queued', 'processing'].includes(activeVideo.status) && (
                     <div style={{ width: '100%', marginTop: 10 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginBottom: 5 }}>
-                        <span>{activeVideo.status === 'uploading' ? 'Uploading…' : activeVideo.status === 'queued' ? 'Waiting for a free worker…' : `Frame ${activeVideo.statusInfo?.current_frame || 0} / ${activeVideo.statusInfo?.total_frames || '?'}`}</span>
+                        <span>{activeVideo.pollErrors > 2 ? 'Server busy, reconnecting…'
+                          : activeVideo.status === 'uploading' ? 'Uploading…'
+                          : activeVideo.status === 'queued' ? 'Waiting for the previous video to finish…'
+                          : activeVideo.statusInfo?.stage === 'calibrating' ? `Calibrating camera… ${fmt(activeVideo.statusInfo?.calibration_progress || 0, 0)}%`
+                          : `Frame ${activeVideo.statusInfo?.current_frame || 0} / ${activeVideo.statusInfo?.total_frames || '?'}`}</span>
                         <span>{fmt(activeVideo.progress, 1)}%{activeVideo.statusInfo?.eta_seconds != null ? ` · ETA ${Math.round(activeVideo.statusInfo.eta_seconds)} s` : ''}</span>
                       </div>
                       <div style={{ height: 6, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden' }}>

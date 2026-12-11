@@ -34,7 +34,10 @@ class Settings(BaseSettings):
 
     # Processing
     INFERENCE_FPS: float = 10.0          # detections per second of video (frame stride = fps / this)
-    MAX_INFER_WIDTH: int = 960           # frames wider than this are downscaled for inference
+    MAX_INFER_WIDTH: int = 640           # frames wider than this are downscaled for inference (model runs at 640)
+    MAX_ANALYSIS_SECONDS: float = 30.0   # only the first N seconds of each video are analysed (0 = whole video)
+    CALIBRATION_SAMPLES: int = 24        # frames sampled for perspective auto-calibration
+    FRAME_YIELD_SEC: float = 0.005       # pause after each inference so the API can answer status polls
     TRACK_MIN_HITS: int = 3              # detections before a track counts
     TRACK_MAX_AGE_SEC: float = 1.0       # how long a lost track is kept for re-association
     VOLUME_INTERVAL_SEC: float = 15.0    # interval for peak-volume computation
@@ -50,7 +53,9 @@ class Settings(BaseSettings):
     ALLOWED_IMAGE_EXTENSIONS: set = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
     
     # Concurrency and device
-    MAX_CONCURRENT_JOBS: int = 2  # further jobs wait in the queue (status "queued")
+    # One job at a time keeps a small (512 MB) host from running out of memory and restarting,
+    # which loses every in-progress job. Raise via the MAX_CONCURRENT_JOBS env var on bigger machines.
+    MAX_CONCURRENT_JOBS: int = 1  # further jobs wait in the queue (status "queued")
     DEVICE: str = "cpu"  # Auto-detected if cuda available
     
     # Host settings

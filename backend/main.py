@@ -293,6 +293,8 @@ def get_job_status(job_id: str):
         eta_seconds=job.get("eta_seconds"),
         error_message=job.get("error_message"),
         filename=job.get("filename"),
+        stage=job.get("stage"),
+        calibration_progress=job.get("calibration_progress"),
         created_at=job.get("created_at", ""),
         completed_at=job.get("completed_at")
     )
