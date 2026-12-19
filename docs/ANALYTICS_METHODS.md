@@ -7,7 +7,8 @@ Backend code: `backend/services/`. The frontend mirror is `frontend/src/utils/ca
 ## 1. Detection and labels
 
 - **Model:** `model/best.pt` (YOLOv8n, 640 px input). It has four classes:
-  `0 Bike, 1 Car, 2 Person, 3 Truck`. Model class IDs are unchanged.
+  `0 Bike, 1 Car, 2 Person, 3 Truck`. Model class IDs are unchanged; raw
+  `Truck` detections are displayed as `Auto`.
 - **Display labels:** raw model labels are mapped to canonical labels everywhere: detection boxes, counts,
   composition, conflicts, heatmap, reports and exports. The mapping lives in `classes.py` and `labels.js`:
 
@@ -17,12 +18,12 @@ Backend code: `backend/services/`. The frontend mirror is `frontend/src/utils/ca
   | Bike | bike, 2w, two-wheeler, motorbike, motorcycle, scooter |
   | Auto | auto, auto-rickshaw, rickshaw |
   | Bus | bus, buses |
-  | Truck | truck, heavy truck |
+  | Auto | truck, trucks, heavy truck |
   | Pedestrian | person, pedestrian |
 
-- **Auto and Bus** appear in the composition as "not detectable by model". The current model
-  usually reports auto-rickshaws, e-rickshaws and buses as **Truck**, and sometimes reports scooters as Truck too.
-  Separating them requires retraining with labelled Auto and Bus data.
+- **Bus** appears in the composition as "not detectable by model". The current
+  model reports its raw Truck class as **Auto**. Separating Bus and Auto
+  detections requires retraining with labelled data.
 - **Post-processing** (`detections.py`):
   - Duplicate vehicle boxes of different classes on the same object (IoU ≥ 0.7) are merged.
   - A person whose feet sit on a two-wheeler box is treated as its rider, not as a pedestrian.
@@ -165,7 +166,7 @@ methodology decision for the project owner. Possible directions:
 
 ## 8. Known limitations
 
-- **Classification:** the model has no Auto or Bus class. Autos, e-rickshaws and some scooters are labelled Truck. A banner or an orange sign can be detected as a Truck.
+- **Classification:** the model has no separate Bus class. Raw Truck detections are presented as Auto. A banner or an orange sign can also be detected as Truck.
 - **Speeds:** auto-calibration is an approximation that assumes flat ground, a 1.75 m car width and a 65° field of view. Enter a measured m/px scale for engineering use.
 - **Conflicts:** in dense mixed traffic (many two-wheelers side by side), TTC conflicts are frequent and min TTC can reach the 0.1 s floor. Conflict counts are indicative until they are validated against manual annotation.
 - **Short clips:** hourly volumes extrapolated from short clips are rates, not counts. PV and PEI are very sensitive to this.

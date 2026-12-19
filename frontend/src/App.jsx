@@ -63,7 +63,7 @@ function AppContent() {
     <>
       <Header onNavigate={navigateTo} onPing={pingServer} />
 
-      {/* Cold-Start / Waking Banner */}
+      {/* Backend connection banner */}
       {waking && state.serverStatus !== 'online' && (
         <div style={{
           background: 'linear-gradient(90deg,#1e3a8a,#1e40af)',
@@ -79,7 +79,7 @@ function AppContent() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }}>
             <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
           </svg>
-          Waking up backend server on Render (free tier cold-start, please wait 20–30 s)…
+          Connecting to backend server…
           <span style={{ opacity: 0.7, fontWeight: 400, fontSize: 12 }}>{API_BASE}</span>
         </div>
       )}

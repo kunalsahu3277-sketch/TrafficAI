@@ -146,11 +146,13 @@ class TrafficPipeline:
             projector = ConstantScale(p2m, calibrated=True)
         else:
             job["stage"] = "calibrating"
+            job["calibration_progress"] = 0.0
             projector, calib_diag = self._auto_calibrate(video_path, total_frames, infer, w, h,
                                                          samples=settings.CALIBRATION_SAMPLES, job=job)
             if projector is None:
                 projector = ConstantScale(p2m, calibrated=False)
         job["stage"] = "tracking"
+        tracking_progress_start = 0.0 if user_scale else 10.0
 
         tracker = TrafficTracker(w, h, fps, line, speed_limit_kmh=speed_limit, projector=projector,
                                  min_hits=settings.TRACK_MIN_HITS, max_age_sec=settings.TRACK_MAX_AGE_SEC)
@@ -193,7 +195,11 @@ class TrafficPipeline:
 
                 frame_idx += 1
                 job["current_frame"] = frame_idx
-                job["progress"] = min(99.0, round(frame_idx / max(1, total_frames) * 100, 1))
+                job["progress"] = min(
+                    99.0,
+                    round(tracking_progress_start + frame_idx / max(1, total_frames) *
+                          (99.0 - tracking_progress_start), 1),
+                )
                 elapsed = time.time() - start_time
                 job["elapsed_seconds"] = round(elapsed, 1)
                 if frame_idx > 5 and elapsed > 0:
@@ -344,7 +350,8 @@ class TrafficPipeline:
             frames = list(range(0, total_frames, step))
             for n, fi in enumerate(frames):
                 if job is not None:
-                    job["calibration_progress"] = round(100.0 * n / max(1, len(frames)), 1)
+                    job["calibration_progress"] = round(100.0 * (n + 1) / max(1, len(frames)), 1)
+                    job["progress"] = round(10.0 * (n + 1) / max(1, len(frames)), 1)
                 cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
                 ok, frame = cap.read()
                 if not ok:

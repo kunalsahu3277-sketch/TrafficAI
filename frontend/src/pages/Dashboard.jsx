@@ -179,8 +179,8 @@ export default function Dashboard({ onNavigate }) {
               ))}
               {unsupported.length > 0 && (
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  The current model (best.pt) has 4 classes: Bike, Car, Pedestrian (Person), Truck. {unsupported.join(' and ')} are not separate model
-                  classes — auto-rickshaws and buses are usually reported as Truck. Retraining with labelled Auto/Bus data is required to separate them.
+                  The current model (best.pt) has 4 classes: Bike, Car, Pedestrian (Person), Auto. {unsupported.join(' and ')} are not separate model
+                  classes — Truck detections are presented as Auto. Retraining with labelled Bus data is required to separate it.
                 </div>
               )}
             </div>

@@ -569,7 +569,9 @@ export default function YoloStudio() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={item.name}>{item.name}</div>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 2 }}>
-                        <span className={`badge ${STATUS_BADGE[item.status] || 'badge-blue'}`} style={{ fontSize: 9.5, padding: '1px 6px' }}>{item.status}</span>
+                        <span className={`badge ${STATUS_BADGE[item.status] || 'badge-blue'}`} style={{ fontSize: 9.5, padding: '1px 6px' }}>
+                          {item.statusInfo?.stage === 'calibrating' ? 'calibrating' : item.status}
+                        </span>
                         {isVideo && ['queued', 'processing'].includes(item.status) && <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)' }}>{fmt(item.progress, 0)}%</span>}
                         {!isVideo && item.status === 'done' && <span style={{ fontSize: 10.5 }}>{item.detections.length} objects</span>}
                         {isVideo && item.status === 'completed' && <span style={{ fontSize: 10.5 }}>{item.results?.counts?.total_vehicles ?? 0} veh · {item.results?.counts?.total_pedestrians ?? 0} ped</span>}

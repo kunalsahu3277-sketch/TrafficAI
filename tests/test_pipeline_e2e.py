@@ -52,6 +52,24 @@ def test_pipeline_produces_results(synthetic_video, fake_model):
     assert json.loads((out_dir / "results.json").read_text())["job_id"] == "job_e2e_synth"
 
 
+def test_auto_calibration_updates_job_progress(synthetic_video, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "FRAME_YIELD_SEC", 0)
+    p = TrafficPipeline()
+    job = {"progress": 0.0}
+    observed_progress = []
+
+    def infer(_frame):
+        observed_progress.append(job["progress"])
+        return [], {}
+
+    p._auto_calibrate(synthetic_video, 30, infer, 320, 240, samples=3, job=job)
+
+    assert observed_progress == [3.3, 6.7, 10.0]
+    assert job["calibration_progress"] == 100.0
+
+
 def test_vertical_line_does_not_count_car_moving_parallel(synthetic_video, fake_model):
     # The car moves straight down at x=120, so a vertical line at x=0.62*320=198 is never crossed.
     fake_model.detector = _moving_car

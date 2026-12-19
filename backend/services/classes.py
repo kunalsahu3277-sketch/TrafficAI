@@ -3,10 +3,10 @@ Canonical road-user class vocabulary shared by image inference, video tracking,
 analytics, the dashboard and exports.
 
 The YOLO weights decide which classes can actually be detected. `model/best.pt`
-ships with {0: 'Bike', 1: 'Car', 2: 'Person', 3: 'Truck'}; it has NO 'Auto'
-(auto-rickshaw) or 'Bus' class. Those categories are kept in the vocabulary so
-that the UI can show them as "not supported by the loaded model" instead of
-silently folding them into another class or inventing counts.
+ships with {0: 'Bike', 1: 'Car', 2: 'Person', 3: 'Truck'}; it has NO separate
+'Bus' class. The raw 'Truck' label is presented to users as 'Auto'. Bus is kept
+in the vocabulary so the UI can show it as "not supported by the loaded model"
+instead of silently folding it into another class or inventing counts.
 
 Raw model class IDs are never changed here; only the display name is mapped.
 """
@@ -15,7 +15,7 @@ from typing import Dict, Iterable, List
 PEDESTRIAN = "Pedestrian"
 
 # Display order used everywhere (dashboard, charts, exports)
-VEHICLE_CLASSES: List[str] = ["Car", "Bike", "Auto", "Bus", "Truck"]
+VEHICLE_CLASSES: List[str] = ["Car", "Bike", "Auto", "Bus"]
 ALL_CLASSES: List[str] = VEHICLE_CLASSES + [PEDESTRIAN]
 
 CLASS_COLORS: Dict[str, str] = {
@@ -23,7 +23,6 @@ CLASS_COLORS: Dict[str, str] = {
     "Bike": "#06b6d4",
     "Auto": "#eab308",
     "Bus": "#f59e0b",
-    "Truck": "#8b5cf6",
     "Pedestrian": "#10b981",
 }
 
@@ -47,9 +46,9 @@ _ALIASES: Dict[str, str] = {
     "rickshaw": "Auto",
     "bus": "Bus",
     "buses": "Bus",
-    "truck": "Truck",
-    "trucks": "Truck",
-    "heavy truck": "Truck",
+    "truck": "Auto",
+    "trucks": "Auto",
+    "heavy truck": "Auto",
     "person": "Pedestrian",
     "pedestrian": "Pedestrian",
     "pedestrians": "Pedestrian",

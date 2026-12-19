@@ -259,7 +259,7 @@ export default function Reports() {
           <p><strong>Auditing Authority:</strong> ${reportMeta.agency}</p>
           <p><strong>Lead Engineer / Auditor:</strong> ${reportMeta.auditorName}</p>
           <p><strong>Audit Date:</strong> ${reportMeta.date}</p>
-          <p><strong>Computer Vision Model:</strong> YOLOv8n (best.pt) — classes Bike, Car, Person (Pedestrian), Truck</p>
+          <p><strong>Computer Vision Model:</strong> YOLOv8n (best.pt) — classes Bike, Car, Person (Pedestrian), Auto</p>
           <p><strong>Data Source:</strong> ${dataSource}</p>
         </div>
 

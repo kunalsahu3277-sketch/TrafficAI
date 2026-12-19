@@ -1,7 +1,7 @@
 // Canonical road-user labels — mirrors backend/services/classes.py.
 // Raw model labels are only mapped for display; model class IDs are never changed.
 
-export const VEHICLE_CLASSES = ['Car', 'Bike', 'Auto', 'Bus', 'Truck'];
+export const VEHICLE_CLASSES = ['Car', 'Bike', 'Auto', 'Bus'];
 export const PEDESTRIAN = 'Pedestrian';
 export const ALL_CLASSES = [...VEHICLE_CLASSES, PEDESTRIAN];
 
@@ -10,7 +10,6 @@ export const CLASS_COLORS = {
   Bike: '#06b6d4',
   Auto: '#eab308',
   Bus: '#f59e0b',
-  Truck: '#8b5cf6',
   Pedestrian: '#10b981',
 };
 
@@ -19,7 +18,7 @@ const ALIASES = {
   bike: 'Bike', bikes: 'Bike', '2w': 'Bike', 'two-wheeler': 'Bike', motorbike: 'Bike', motorcycle: 'Bike', scooter: 'Bike',
   auto: 'Auto', autos: 'Auto', 'auto-rickshaw': 'Auto', autorickshaw: 'Auto', rickshaw: 'Auto',
   bus: 'Bus', buses: 'Bus',
-  truck: 'Truck', trucks: 'Truck', 'heavy truck': 'Truck',
+  truck: 'Auto', trucks: 'Auto', 'heavy truck': 'Auto',
   person: 'Pedestrian', pedestrian: 'Pedestrian', pedestrians: 'Pedestrian',
 };
 

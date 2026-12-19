@@ -28,6 +28,7 @@ import cv2
 import numpy as np
 
 from backend.services.detections import extract_detections, postprocess
+from backend.services.classes import canonical_name
 
 AXIS_COLORS = [(0, 200, 255), (255, 120, 0), (0, 255, 120), (200, 0, 255)]
 
@@ -261,7 +262,7 @@ def analyze_intersection_image(img: np.ndarray, predict_fn, pixel_to_meter: Opti
     for d in dets:
         x1, y1, x2, y2 = map(int, d["bbox"])
         cv2.rectangle(vis, (x1, y1), (x2, y2), (40, 220, 40), 1)
-        cv2.putText(vis, d["class_name"], (x1, max(10, y1 - 3)), 0, 0.4, (40, 220, 40), 1)
+        cv2.putText(vis, canonical_name(d["class_name"]), (x1, max(10, y1 - 3)), 0, 0.4, (40, 220, 40), 1)
     if junction:
         cv2.drawMarker(vis, (int(junction[0]), int(junction[1])), (0, 0, 255), cv2.MARKER_TILTED_CROSS, 28, 3)
     ok, buf = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 85])

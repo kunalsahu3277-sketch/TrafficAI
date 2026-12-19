@@ -31,7 +31,7 @@ import cv2
 from scipy.optimize import linear_sum_assignment
 
 from backend.config import settings
-from backend.services.classes import PEDESTRIAN, VEHICLE_CLASSES
+from backend.services.classes import PEDESTRIAN, VEHICLE_CLASSES, canonical_name
 from backend.services.counting import CountingLine, LineCrossingCounter
 from backend.services.calibration import as_projector, ConstantScale
 
@@ -128,6 +128,7 @@ class Track:
     __slots__ = ("id", "bbox", "vx", "vy", "last_t", "first_t", "hits", "votes", "history", "matched_now", "last_conf")
 
     def __init__(self, tid: int, bbox, cls: str, conf: float, t: float):
+        cls = canonical_name(cls)
         self.id = tid
         self.bbox = np.array(bbox, dtype=np.float64)
         self.vx = 0.0
@@ -154,6 +155,7 @@ class Track:
         return self.bbox + np.array([self.vx * dt, self.vy * dt, self.vx * dt, self.vy * dt])
 
     def update(self, bbox, cls: str, conf: float, t: float):
+        cls = canonical_name(cls)
         bbox = np.array(bbox, dtype=np.float64)
         dt = t - self.last_t
         if dt > 0:

@@ -11,7 +11,7 @@ export const DEFAULT_LINE = { x1: 0, y1: 0.58, x2: 1, y2: 0.58, thickness: null,
 const defaultState = {
   serverStatus: 'checking',
   serverLatency: null,
-  serverClasses: ['Bike', 'Car', 'Person', 'Truck'],
+  serverClasses: ['Bike', 'Car', 'Person', 'Auto'],
 
   ai: {
     kind: 'image',

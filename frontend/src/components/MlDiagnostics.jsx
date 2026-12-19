@@ -25,12 +25,12 @@ const BASE_TRAINING_SET = [
   { id: 'p4', label: 'Pedestrian', x: 0.45, y: 0.29, color: '#059669' },
   { id: 'p5', label: 'Pedestrian', x: 0.30, y: 0.20, color: '#059669' },
 
-  // Trucks & Heavy Commercial (w/h ~ 2.0 - 2.8, scale ~ 0.75 - 0.95)
-  { id: 't1', label: 'Truck', x: 2.20, y: 0.82, color: '#7c3aed' },
-  { id: 't2', label: 'Truck', x: 2.45, y: 0.88, color: '#7c3aed' },
-  { id: 't3', label: 'Truck', x: 2.10, y: 0.78, color: '#7c3aed' },
-  { id: 't4', label: 'Truck', x: 2.60, y: 0.94, color: '#7c3aed' },
-  { id: 't5', label: 'Truck', x: 2.30, y: 0.85, color: '#7c3aed' },
+  // Autos & Heavy Commercial (w/h ~ 2.0 - 2.8, scale ~ 0.75 - 0.95)
+  { id: 't1', label: 'Auto', x: 2.20, y: 0.82, color: '#7c3aed' },
+  { id: 't2', label: 'Auto', x: 2.45, y: 0.88, color: '#7c3aed' },
+  { id: 't3', label: 'Auto', x: 2.10, y: 0.78, color: '#7c3aed' },
+  { id: 't4', label: 'Auto', x: 2.60, y: 0.94, color: '#7c3aed' },
+  { id: 't5', label: 'Auto', x: 2.30, y: 0.85, color: '#7c3aed' },
 ];
 
 export default function MlDiagnostics({ detections = [], imageSize = null, onToggleOverlayHeatmap, overlayActive = false }) {
@@ -81,7 +81,7 @@ export default function MlDiagnostics({ detections = [], imageSize = null, onTog
   // -----------------------------
   // 2. SVM State & Hyperplane Calculations
   // -----------------------------
-  // Classification problem: Vulnerable Road Users (Pedestrian/Bike: -1) vs Motor Vehicles (Car/Truck: +1)
+  // Classification problem: Vulnerable Road Users (Pedestrian/Bike: -1) vs Motor Vehicles (Car/Auto: +1)
   const [svmKernel, setSvmKernel] = useState('rbf'); // 'linear' | 'rbf' | 'poly'
   const [svmC, setSvmC] = useState(1.0); // Regularization C
   const [svmProbe, setSvmProbe] = useState({ x: 1.25, y: 0.45 });
@@ -143,13 +143,13 @@ export default function MlDiagnostics({ detections = [], imageSize = null, onTog
   // -----------------------------
   // Sample matrix shipped with the project (confusion_matrix.png, N = 19 annotated objects + 1
   // background false positive). It covers only the 4 classes best.pt can output; there is no Auto
-  // or Bus class. Not an independent, full validation-set benchmark.
-  const cmClasses = ['Car', 'Bike', 'Pedestrian', 'Truck', 'Background'];
+  // or Bus class. Raw Truck detections are presented as Auto.
+  const cmClasses = ['Car', 'Bike', 'Pedestrian', 'Auto', 'Background'];
   const rawCM = [
     [3, 0, 0, 0, 0], // Actual Car
     [0, 4, 0, 0, 1], // Actual Bike (1 missed)
     [0, 0, 2, 0, 0], // Actual Pedestrian
-    [0, 1, 0, 8, 0], // Actual Truck
+    [0, 1, 0, 8, 0], // Actual Auto
     [0, 0, 0, 1, 0], // Background (false detection)
   ];
   const objectClasses = cmClasses.length - 1;
@@ -325,7 +325,7 @@ export default function MlDiagnostics({ detections = [], imageSize = null, onTog
                 <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#059669' }}></span> Pedestrian
               </span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#7c3aed' }}></span> Truck
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#7c3aed' }}></span> Auto
               </span>
             </div>
           </div>

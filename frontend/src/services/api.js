@@ -1,6 +1,6 @@
-// API Service — Connects to hosted Render backend (or VITE_API_URL)
-const HOSTED_BACKEND_URL = 'https://trafficai-backends.onrender.com';
-export const API_BASE = (import.meta.env.VITE_API_URL || HOSTED_BACKEND_URL).replace(/\/$/, '');
+// API Service — defaults to the local backend (or VITE_API_URL)
+const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8000';
+export const API_BASE = (import.meta.env.VITE_API_URL || DEFAULT_BACKEND_URL).replace(/\/$/, '');
 
 async function errorFrom(res) {
   const err = await res.json().catch(() => ({}));
@@ -12,7 +12,7 @@ async function errorFrom(res) {
 
 export async function checkHealth() {
   const start = performance.now();
-  // 60s timeout: Render free tier cold-starts can take 30-50 s
+  // Allow time for the backend to finish starting.
   const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();

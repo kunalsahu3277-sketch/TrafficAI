@@ -18,7 +18,7 @@ def test_health_reports_loaded_model(client):
     assert body["status"] == "online"
     assert body["device"] == "cpu"
     assert body["models_loaded"] == ["Traffic AI YOLOv8"]
-    assert body["classes"] == ["Bike", "Car", "Person", "Truck"]
+    assert body["classes"] == ["Bike", "Car", "Pedestrian", "Auto"]
 
 
 def test_models_endpoint(client):

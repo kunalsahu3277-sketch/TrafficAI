@@ -8,6 +8,7 @@ from typing import Dict, Any, Tuple, Optional
 from fastapi import HTTPException, UploadFile
 
 from backend.config import settings
+from backend.services.classes import canonical_name
 
 logger = logging.getLogger("neural_traffic.video_service")
 
@@ -150,7 +151,7 @@ class VideoService:
         for det in detections:
             x1, y1, x2, y2 = det["bbox"]
             tid = det.get("track_id", 0)
-            cname = det.get("class_name", "Object")
+            cname = canonical_name(det.get("class_name", "Object"))
             speed = det.get("speed_kmh", 0.0) or 0.0
             color = palette.get(cname.lower(), (200, 200, 200))
             th = 3 if det.get("counted") else 2

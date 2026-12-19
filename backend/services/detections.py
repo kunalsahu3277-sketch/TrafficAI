@@ -79,6 +79,10 @@ def postprocess(dets: List[Dict]) -> Tuple[List[Dict], Dict[str, int]]:
     stats = {"vehicle_duplicates_merged": 0, "riders_suppressed": 0}
     if not dets:
         return dets, stats
+    dets = [
+        {**d, "class_name": canonical_name(d.get("class_name"))}
+        for d in dets
+    ]
 
     # 1. cross-class vehicle duplicate merge
     order = sorted(range(len(dets)), key=lambda i: -dets[i]["confidence"])

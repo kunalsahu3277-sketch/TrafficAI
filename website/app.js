@@ -10,7 +10,7 @@ const STATE = {
     status: 'checking',
     engine: 'YOLOv8',
     modelFile: 'best.pt',
-    classes: ['Bike', 'Car', 'Person', 'Truck'],
+    classes: ['Bike', 'Car', 'Person', 'Auto'],
     lastPing: null,
     latencyMs: null
   },
@@ -63,7 +63,7 @@ const STATE = {
   composition: [
     { name: 'Cars', color: '#3b82f6', percent: 45 },
     { name: 'Bikes / 2W', color: '#06b6d4', percent: 32 },
-    { name: 'Trucks', color: '#8b5cf6', percent: 14 },
+    { name: 'Autos', color: '#8b5cf6', percent: 14 },
     { name: 'Buses', color: '#f59e0b', percent: 6 },
     { name: 'Other', color: '#64748b', percent: 3 }
   ],
@@ -400,6 +400,7 @@ function renderCanvasPreview() {
     person: '#10b981',
     pedestrian: '#10b981',
     truck: '#8b5cf6',
+    auto: '#eab308',
     bus: '#f59e0b'
   };
 
@@ -411,7 +412,10 @@ function renderCanvasPreview() {
     const [x1, y1, x2, y2] = det.bbox;
     const w = x2 - x1;
     const h = y2 - y1;
-    const cName = (det.class || 'Object').toLowerCase();
+    const rawName = (det.class || 'Object').toLower();
+    const cName = rawName === 'truck' || rawName === 'trucks' || rawName === 'heavy truck'
+      ? 'auto'
+      : rawName;
     const color = classColors[cName] || '#06b6d4';
 
     // Bounding box with glow
@@ -436,7 +440,8 @@ function renderCanvasPreview() {
     ctx.stroke();
 
     // Label pill
-    const label = `${det.class.toUpperCase()} ${Math.round(det.confidence * 100)}%`;
+    const displayName = cName.toUpperCase();
+    const label = `${displayName} ${Math.round(det.confidence * 100)}%`;
     const textMetrics = ctx.measureText(label);
     const badgeW = textMetrics.width + 16 * scale;
     const badgeH = 22 * scale;
@@ -454,16 +459,16 @@ function applyAiToCalculations() {
   if (!STATE.ai.analyzed) return;
 
   if (STATE.ai.kind === 'image') {
-    let cars = 0, bikes = 0, trucks = 0, persons = 0;
+    let cars = 0, bikes = 0, autos = 0, persons = 0;
     STATE.ai.detections.forEach(d => {
       const c = d.class.toLowerCase();
       if (c === 'car') cars++;
       else if (c === 'bike') bikes++;
-      else if (c === 'truck') trucks++;
+      else if (c === 'truck' || c === 'auto') autos++;
       else if (c === 'person') persons++;
     });
 
-    const totalVeh = cars + bikes + trucks;
+    const totalVeh = cars + bikes + autos;
     if (totalVeh > 0) {
       STATE.params.tvAvg = Math.max(120, totalVeh * 18);
       STATE.params.tvMax = Math.round(STATE.params.tvAvg * 1.25);
@@ -473,7 +478,7 @@ function applyAiToCalculations() {
       STATE.composition = [
         { name: 'Cars', color: '#3b82f6', percent: Math.round((cars / totalVeh) * 100) || 50 },
         { name: 'Bikes / 2W', color: '#06b6d4', percent: Math.round((bikes / totalVeh) * 100) || 30 },
-        { name: 'Trucks', color: '#8b5cf6', percent: Math.round((trucks / totalVeh) * 100) || 20 }
+        { name: 'Autos', color: '#eab308', percent: Math.round((autos / totalVeh) * 100) || 20 }
       ];
     }
 
@@ -847,8 +852,11 @@ const VIEWS = {
                 ].join('');
               })() : `
                 <span class="badge badge-cyan">Total Detections: <b>${STATE.ai.detections.length}</b></span>
-                ${['Car', 'Bike', 'Person', 'Truck'].map(cls => {
-                  const cnt = STATE.ai.detections.filter(d => d.class.toLowerCase() === cls.toLowerCase()).length;
+                ${['Car', 'Bike', 'Person', 'Auto'].map(cls => {
+                  const cnt = STATE.ai.detections.filter(d => {
+                    const detected = d.class.toLowerCase();
+                    return cls === 'Auto' ? detected === 'truck' || detected === 'auto' : detected === cls.toLowerCase();
+                  }).length;
                   return cnt ? `<span class="badge badge-indigo">${cls}: <b>${cnt}</b></span>` : '';
                 }).join('')}
               `}

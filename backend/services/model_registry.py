@@ -6,6 +6,7 @@ from typing import Dict, Any, Optional, List
 from ultralytics import YOLO
 
 from backend.config import settings
+from backend.services.classes import canonical_name
 
 logger = logging.getLogger("neural_traffic.model_registry")
 
@@ -46,7 +47,7 @@ class ModelRegistry:
                 "name": "Traffic AI YOLOv8",
                 "architecture": "YOLOv8",
                 "weights_path": str(model_path),
-                "classes": list(model.names.values()) if hasattr(model, "names") else ["Bike", "Car", "Person", "Truck"],
+                "classes": [canonical_name(name) for name in (list(model.names.values()) if hasattr(model, "names") else ["Bike", "Car", "Person", "Truck"])],
                 "device": self._device,
                 "loaded": True
             }
@@ -83,7 +84,7 @@ class ModelRegistry:
                 "name": data.get("name", key),
                 "architecture": data.get("architecture", "YOLOv8"),
                 "weights_path": data.get("weights_path", ""),
-                "classes": data.get("classes", []),
+                "classes": [canonical_name(name) for name in data.get("classes", [])],
                 "device": data.get("device", self._device),
                 "is_loaded": data.get("loaded", False),
                 "error": data.get("error")
@@ -106,7 +107,7 @@ class ModelRegistry:
 
     def class_names(self) -> list:
         item = self._models.get("yolov8_primary") or {}
-        return list(item.get("classes") or [])
+        return [canonical_name(name) for name in list(item.get("classes") or [])]
 
     @property
     def device(self) -> str:

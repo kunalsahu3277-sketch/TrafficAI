@@ -12,15 +12,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("YOLO_VERBOSE", "False")
 
 import pytest
+import cv2
+import numpy as np
 
 from backend.services.counting import CountingLine, LineCrossingCounter, build_line
-from backend.services.tracking_service import TrafficTracker, track_speed_mps, stationary_time
+from backend.services.tracking_service import TrafficTracker, Track, track_speed_mps, stationary_time
 from backend.services.analytics_service import (
     ConflictDetector, calculate_safety_indices, conflict_heatmap, time_to_collision,
     volume_series, speed_statistics,
 )
 from backend.services.classes import canonical_name, vehicle_composition
 from backend.services.detections import postprocess
+from backend.services.video_service import video_service
 
 
 # ----------------------------------------------------------------- counting line
@@ -270,16 +273,42 @@ def test_speed_statistics():
 def test_canonical_labels():
     assert canonical_name("Person") == "Pedestrian"
     assert canonical_name("2W") == "Bike"
-    assert canonical_name("Heavy Truck") == "Truck"
+    assert canonical_name("Heavy Truck") == "Auto"
     assert canonical_name("Buses") == "Bus"
     assert canonical_name("auto-rickshaw") == "Auto"
+
+
+def test_track_maps_truck_to_auto():
+    track = Track(1, [10, 10, 40, 40], "Truck", 0.9, 0.0)
+    track.update([12, 12, 42, 42], "Truck", 0.8, 0.1)
+    assert track.cls == "Auto"
+
+
+def test_annotated_video_displays_truck_detections_as_auto(monkeypatch):
+    labels = []
+    real_put_text = cv2.putText
+
+    def capture_put_text(image, text, *args, **kwargs):
+        labels.append(text)
+        return real_put_text(image, text, *args, **kwargs)
+
+    monkeypatch.setattr(cv2, "putText", capture_put_text)
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+    line = build_line(320, 240, 0, 0.5, 1, 0.5)
+    detections = [{"bbox": [100, 100, 180, 180], "track_id": 7,
+                   "class_name": "Truck", "confidence": 0.9, "counted": False}]
+
+    video_service.annotate_frame(frame, detections, line, 1, 0)
+
+    assert any("Auto #7" in label for label in labels)
+    assert not any("Truck" in label for label in labels)
 
 
 def test_composition_flags_unsupported_classes():
     comp = vehicle_composition({"Car": 3, "Truck": 1}, ["Bike", "Car", "Person", "Truck"])
     by = {c["name"]: c for c in comp}
-    assert by["Car"]["percent"] == 75.0 and by["Truck"]["percent"] == 25.0 and by["Bike"]["percent"] == 0.0
-    assert by["Auto"]["supported"] is False and by["Auto"]["count"] is None
+    assert by["Car"]["percent"] == 75.0 and by["Auto"]["percent"] == 25.0 and by["Bike"]["percent"] == 0.0
+    assert by["Auto"]["supported"] is True and by["Auto"]["count"] == 1
     assert by["Bus"]["supported"] is False
 
 
