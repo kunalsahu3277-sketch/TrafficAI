@@ -43,6 +43,12 @@ def test_pipeline_produces_results(synthetic_video, fake_model):
     assert res["video_metadata"]["width"] == 320
     assert res["counts"]["total_vehicles"] == 1
     assert res["counts"]["total_pedestrians"] == 0
+    # Hourly flow rate = (number of vehicles / video duration in s) x 3600, not pedestrians.
+    dur = res["video_metadata"]["processed_duration_sec"]
+    params = res["safety_indices"]["parameters"]
+    assert params["tv_avg"] == pytest.approx(res["counts"]["total_vehicles"] / dur * 3600, abs=0.1)
+    assert params["tv_avg"] > 0
+    assert params["pv_avg"] == 0
     assert len(res["conflict_analytics"]["heatmap_5x5"]) == 25
     assert {"PSI", "SRI", "CRI", "PRI", "PEI"} <= res["safety_indices"].keys()
     assert res["annotated_video_url"] == "/api/jobs/job_e2e_synth/video"
