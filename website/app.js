@@ -412,7 +412,7 @@ function renderCanvasPreview() {
     const [x1, y1, x2, y2] = det.bbox;
     const w = x2 - x1;
     const h = y2 - y1;
-    const rawName = (det.class || 'Object').toLower();
+    const rawName = (det.class || 'Object').toLowerCase();
     const cName = rawName === 'truck' || rawName === 'trucks' || rawName === 'heavy truck'
       ? 'auto'
       : rawName;
