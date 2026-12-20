@@ -489,10 +489,18 @@ function applyAiToCalculations() {
     }
   } else if (STATE.ai.videoResult) {
     const vr = STATE.ai.videoResult;
-    STATE.params.tvAvg = Math.round(vr.vehicle_detections || 350);
-    STATE.params.tvMax = Math.round(STATE.params.tvAvg * 1.3);
-    STATE.params.pvAvg = Math.round(vr.pedestrian_detections || 180);
-    STATE.params.pvMax = Math.round(STATE.params.pvAvg * 1.25);
+    const p = vr.safety_indices?.parameters || {};
+    const durationSec = vr.video_metadata?.processed_duration_sec || vr.video_metadata?.duration_seconds || 0;
+    // Hourly flow rate = (number of vehicles / video duration in s) × 3600
+    const perHour = (count) => (durationSec > 0 ? (count / durationSec) * 3600 : 0);
+    const vehicles = vr.counts?.total_vehicles ?? 0;
+    const pedestrians = vr.counts?.total_pedestrians ?? 0;
+    STATE.params.tvAvg = Math.round(perHour(vehicles));
+    STATE.params.tvMax = Math.round(p.tv_peak ?? STATE.params.tvAvg);
+    STATE.params.pvAvg = Math.round(perHour(pedestrians));
+    STATE.params.pvMax = Math.round(p.pv_peak ?? STATE.params.pvAvg);
+    STATE.params.vehCount = vehicles;
+    STATE.params.pedCount = pedestrians;
   }
 
   // Switch to dashboard and notify

@@ -256,7 +256,7 @@ def volume_series(event_times: List[float], duration_sec: float, interval_sec: f
     """
     Converts event timestamps into per-interval counts and hourly flow rates.
       rate_i  = count_i * 3600 / length_i         [per hour]
-      average = total * 3600 / duration
+      average = (total / duration) * 3600         [e.g. TV = vehicles / video seconds * 3600]
       peak    = max_i rate_i
     A trailing remainder shorter than half an interval is merged into the previous
     interval (a 1-2 s stub would give an unstable rate). Every event therefore falls in
