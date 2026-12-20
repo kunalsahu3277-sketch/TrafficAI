@@ -58,7 +58,7 @@ Backend code: `backend/services/`. The frontend mirror is `frontend/src/utils/ca
 | Average speed (v_avg) | Mean of per-vehicle speeds of moving vehicles (≥ 3 km/h); > 100 km/h discarded as tracking error |
 | v_max | 85th percentile of per-vehicle speeds (the observed maximum is reported separately) |
 | Volume (TV, PV) | Crossing times (vehicles) or first-seen times (pedestrians) binned into a configurable interval (default 15 s) |
-| Average volume | total × 3600 / analysed duration |
+| Average volume | TV = (number of vehicles / video duration in s) × 3600; PV uses the pedestrian count the same way |
 | Peak volume | Highest interval rate, count_i × 3600 / length_i |
 | Wait time (WT) | Proxy: mean time a pedestrian spends nearly stationary (< 0.3 m/s) |
 | Conflict | Pair of road users whose constant-velocity time-to-collision < threshold (default 2.5 s) |
